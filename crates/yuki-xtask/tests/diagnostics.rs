@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::json;
@@ -358,12 +358,8 @@ fn tool(args: &[String]) -> Result {
         }
         assert_eq!(args.get(2).map(String::as_str), Some("cargo"));
         assert_eq!(
-            env::var_os("RUSTUP_HOME"),
-            Some(
-                env::current_dir()?
-                    .join(".toolchain/miri/rustup")
-                    .into_os_string()
-            )
+            env::var_os("RUSTUP_HOME").map(PathBuf::from),
+            Some(env::current_dir()?.join(".toolchain/miri/rustup"))
         );
         return tool(&args[3..]);
     }
