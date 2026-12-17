@@ -1,4 +1,4 @@
-//! Run one case per process so peak RSS is attributable to that case.
+//! 每个场景用独立进程测量，避免峰值 RSS 混入其他场景。
 use std::time::Instant;
 use yuki_xtask::{
     compile_database::{CompileCommand, write},

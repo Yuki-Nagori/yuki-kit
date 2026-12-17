@@ -1,6 +1,6 @@
 # 首轮整合验证
 
-来源提交见 [NOTICE](../NOTICE)。本地环境为 macOS arm64、Rust 1.100.1。三平台工作流分别验证 Rust 库及独立 SDK，完整运行结果以 GitHub Actions 对应提交为准。
+本地环境为 macOS arm64、Rust 1.100.1。三平台工作流分别验证 Rust 库及独立 SDK，完整运行结果以 GitHub Actions 对应提交为准。
 
 ## 兼容性
 
@@ -32,4 +32,14 @@ Release 构建，每种情形 3 个独立进程，每进程先发布一次再测
 
 旧文件按 64 KiB 分块比对，新 JSON 仍完整编码，按文件长度预分配且上限为每条 1024 字节，超出可正常扩容。大库峰值下降，小库尾延迟有回退，未调整编译参数。复测用 `cargo build --locked --release -p yuki-xtask --example database_bench`，运行 `target/release/examples/database_bench 100000 same`，可改用 `100` 和 `changed`。
 
-仍需独立完成实际 C++ 冷暖缓存、空增量、单源、公共头和生成文件实验，记录编译及链接次数和耗时。Agent 编解码分配计数与跨宿主完整 transcript 对照也未完成。
+仍需独立完成实际 C++ 冷暖缓存、空增量、单源、公共头和生成文件实验，记录编译及链接次数和耗时。Agent 分配计数见[复测](kit.md)，跨宿主完整对话仍待验证。
+
+## 来源版本
+
+下列代码沿用 [Apache License 2.0](../../LICENSE)。整合时调整了包名、可选功能、文件比较和 SDK 自检。
+
+- [Yuki Kit](https://github.com/Jack-Lab-at-EIT/yuki-kit/tree/f033bb0848ab08259d03510cb356a28f9a445efa) 提供共享库与工程规则。Copyright 2026 Yuki.
+- [VibeSTEM Kit](https://github.com/VibeSTEM/vibestem-kit/tree/2714994ae3860997a53b6eae03571227acf53904) 提供命令并行度、目录同步与编译数据库的改动。Copyright 2026 VibeSTEM contributors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+- [SDK Packaging](https://github.com/Jack-Lab-at-EIT/sdk-packaging/tree/ba568a6fada3af87f83bcfb798debafbd69d511b) 提供打包与自检脚本。Copyright 2026 Jack Lab at EIT.
+
+GoogleTest 和 GoogleMock 的 BSD-3-Clause 许可证随 SDK 分发，路径为 `share/licenses/GoogleTest/LICENSE`。

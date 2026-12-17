@@ -63,8 +63,10 @@ fn encode_request(
         "stream": false,
         "thinking": {"type":"enabled"},
         "reasoning_effort": effort,
-        "messages": messages,
+        "messages": null,
     });
+    // 直接移入历史，避免 json! 递归复制每个消息对象。
+    body["messages"] = serde_json::Value::Array(messages);
     if let Some(mut function) = function {
         // 普通 Chat Completions 端点不启用 Beta 严格模式。
         let fields = function.as_object_mut().ok_or(Error::Protocol)?;

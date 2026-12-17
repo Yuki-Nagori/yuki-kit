@@ -113,6 +113,7 @@ pub fn read_bound(path: &Path) -> Result<Vec<CompileCommand>, String> {
 }
 
 /// 普通文件内容相同时保留原文件，否则在目标目录暂存完整 JSON 后重命名发布。
+/// 相对路径以进程当前目录为基准。调用方应保证父目录可信，并串行化同一目标的写入。
 ///
 /// # Errors
 /// 父目录必须存在。序列化、写入或发布失败时返回带目标路径的错误，已有数据库保持可读。
@@ -123,18 +124,18 @@ pub fn write(path: &Path, commands: &[CompileCommand]) -> Result<(), String> {
 fn write_staged(path: &Path, commands: &[CompileCommand]) -> io::Result<()> {
     let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let parent = parent.unwrap_or_else(|| Path::new("."));
-    fs::metadata(parent)?;
+    let previous = crate::regular_file_len(path);
+    // 暂存工具会自动建目录，先拒绝缺失的父目录，避免无效发布还要编码整个库。
+    if previous.is_none() {
+        fs::metadata(parent)?;
+    }
     // 以旧库长度预估容量，按命令数限制预分配，避免异常旧文件支配内存用量。
-    let capacity = path
-        .symlink_metadata()
-        .ok()
-        .filter(|meta| meta.is_file())
-        .and_then(|meta| usize::try_from(meta.len()).ok())
+    let capacity = previous
         .unwrap_or_default()
         .min(commands.len().saturating_mul(1024));
     let mut bytes = Vec::with_capacity(capacity);
     serde_json::to_writer_pretty(&mut bytes, commands).map_err(io::Error::other)?;
-    if crate::file_matches(path, &bytes) {
+    if previous == Some(bytes.len()) && crate::contents_match(path, &bytes) {
         return Ok(());
     }
     let staging = Staging::create(parent, "compile-database")?;
