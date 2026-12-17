@@ -20,6 +20,13 @@ cmake "${args[@]}" -S "$src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_GMOCK=ON -DINSTALL_GTEST=ON -Dgtest_force_shared_crt=ON
 cmake --build "$work/build" --config Release --parallel
 cmake --install "$work/build" --config Release
+# 上游生成的 .pc 会记录构建机的安装路径，改为从解压位置解析。
+for pc in "$prefix"/lib/pkgconfig/{gtest,gtest_main,gmock,gmock_main}.pc; do
+  # shellcheck disable=SC2016
+  sed -e 's|^libdir=.*|libdir=${pcfiledir}/..|' \
+      -e 's|^includedir=.*|includedir=${pcfiledir}/../../include|' "$pc" > "$pc.tmp"
+  mv "$pc.tmp" "$pc"
+done
 mkdir -p "$prefix/share/licenses/GoogleTest"
 cp "$src/LICENSE" "$prefix/share/licenses/GoogleTest/LICENSE"
 cat > "$prefix/yuki-sdk.json" <<JSON
