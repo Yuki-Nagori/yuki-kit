@@ -54,11 +54,16 @@ yuki-platform = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "REV", 
 | platform | `crash-reporting` | `crash::{install_crash_handler, crash_log_path}` | Unix、Windows，宿主决定是否安装 |
 | platform | `sdk-discovery` | `sdk::{msvc_environment, macos_sdk_path}` | Windows 引入 cc |
 | platform | `test-support` | `staging::Staging::temporary` | 建议只在测试中开启 |
+| xtask | `compiler-cache` | [`compiler_cache`](ai-docs/architecture/yuki-xtask.md#按需准备与编译缓存) | 可选 ccache、sccache 配置、统计与对象缓存键，工具由调用方提供 |
+| xtask | `cpp-tools` | [`cpp_tools`](ai-docs/architecture/yuki-xtask.md#可选-c-与-qt-检查) | clang-format、clang-tidy、原生选测与 CTest |
+| xtask | `qt-tools` | [`qt_tools`](ai-docs/architecture/yuki-xtask.md#可选-c-与-qt-检查) | qmlformat、all_qmllint、原生选测与 CTest |
 | xtask | `native-test-scope` | `native_test_scope::{Graph, Selection, run}` | 原生目标增量选测 |
 | xtask | `download` | `tools::{sha256_bytes, sha256_file, verify_sha256, download_and_verify}` | 引入 sha2 |
 | xtask | `llvm` | `assets::llvm::{archives, install}` | 含 download，显式调用才安装 |
 | xtask | `qt` | `assets::qt::install` | 含 download，独立于 llvm |
 | xtask | `tidy-cache` | `tidy_cache::TidyCache::{new, run, hits}` | 含 download 和 shlex，只缓存 clang-tidy 成功检查 |
+
+xtask 的 [`Provision`](ai-docs/architecture/yuki-xtask.md#按需准备与编译缓存) 可按选测结果准备工具。空计划不下载，LLVM 和 Qt 制品分别按 feature 启用。
 
 providers 开启任一协议后提供 `Tool`、`exchange_bytes`，并引入 core、serde 和 serde_json。设置 `default-features = false` 且不选协议时仅保留模型目录和公共类型，零依赖。模型目录包含所有已知模型，不能用于判断编译了哪个协议。Cargo 会合并依赖图中同一包的 feature，使用 `cargo tree -e features -i yuki-platform` 核对实际来源。
 

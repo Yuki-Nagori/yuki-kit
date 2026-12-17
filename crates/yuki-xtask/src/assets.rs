@@ -87,6 +87,21 @@ fn install_profile(
     })
 }
 
+fn cached_profile(
+    project: &Project,
+    name: &str,
+    identity: &str,
+    valid: impl Fn(&Path) -> bool,
+) -> Result<bool> {
+    let destination = project
+        .cache()
+        .join("installations")
+        .join("tools")
+        .join(name)
+        .join(identity);
+    Ok(crate::tools::completed_install(&destination, identity)? && valid(&destination))
+}
+
 fn profile_identity(version: &str, target: Target, archives: &[Archive<'_>]) -> String {
     // 缓存身份覆盖所有会改变解包结果的清单字段。
     let mut manifest = String::new();

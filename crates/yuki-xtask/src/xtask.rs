@@ -2,6 +2,8 @@
 //!
 //! 默认关闭所有可选功能。`native_build`、`compile_database`、`directory` 和 `test_scope` 始终可用。
 //! - `native-test-scope` 开启 `native_test_scope::{Graph, Selection, run}`。
+//! - `cpp-tools` 和 `qt-tools` 分别开启 LLVM 和 Qt 检查命令，共用原生选测和 CTest，不安装工具。
+//! - `compiler-cache` 提供 ccache 与 sccache 子进程配置、统计和对象缓存键。
 //! - `download` 开启 `tools::{sha256_bytes, sha256_file, verify_sha256, download_and_verify}`。
 //! - `llvm` 和 `qt` 各自开启 `assets::llvm::install` 或 `assets::qt::install`，均包含 `download`。
 //! - `tidy-cache` 开启 `tidy_cache::TidyCache`，包含 `download`，只缓存 clang-tidy 成功结果。
@@ -21,6 +23,10 @@
 pub mod assets;
 pub mod command;
 pub mod compile_database;
+#[cfg(feature = "compiler-cache")]
+pub mod compiler_cache;
+#[cfg(feature = "cpp-tools")]
+pub mod cpp_tools;
 pub mod diagnostics;
 pub mod directory;
 pub mod hooks;
@@ -30,10 +36,23 @@ pub mod native_build;
 #[cfg(feature = "native-test-scope")]
 pub mod native_test_scope;
 pub mod paths;
+pub mod provision;
+#[cfg(feature = "qt-tools")]
+pub mod qt_tools;
 pub mod test_scope;
 #[cfg(feature = "tidy-cache")]
 pub mod tidy_cache;
 pub mod tools;
+
+#[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
+/// 格式化操作模式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatMode {
+    /// 检查文件格式。
+    Check,
+    /// 原地写入格式化结果。
+    Write,
+}
 
 use std::error::Error;
 use std::process::{Command, ExitCode};

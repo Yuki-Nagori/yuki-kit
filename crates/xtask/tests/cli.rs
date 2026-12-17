@@ -10,6 +10,16 @@ use yuki_xtask::{Result, tools::Staging};
 fn main() -> Result {
     if let Some(path) = env::var_os("YUKI_CLI_TRACE") {
         let args = env::args().skip(1).collect::<Vec<_>>();
+        if args[0] == "component" {
+            println!("miri\nrust-src");
+            return Ok(());
+        }
+        if args[0] == "miri" {
+            assert_eq!(
+                env::var("YUKI_MIRI_SMALL").ok(),
+                env::var("EXPECTED_SMALL").ok()
+            );
+        }
         writeln!(
             OpenOptions::new().append(true).open(path)?,
             "{}",
@@ -56,8 +66,54 @@ fn check_plans() -> Result {
         ),
         (
             &[],
+            "crates/xtask/src/main.rs\n",
+            &["rust=true", "packages=[\"xtask\"]", "miri=false"],
+        ),
+        (
+            &[],
             "README.md\nLICENSE\n",
             &["docs_only=true", "packages=[]", "miri=false"],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\n.github/workflows/sdk-googletest.yml\n",
+            &[
+                "changed_files=2",
+                "rust=false",
+                "docs_only=false",
+                "packages=[]",
+                "miri=false",
+            ],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\ncrates/yuki-platform/src/lib.rs\n.github/workflows/sdk-googletest.yml\n",
+            &[
+                "changed_files=3",
+                "packages_l1=[\"yuki-platform\"]",
+                "packages_l2=[\"xtask\",\"yuki-xtask\"]",
+                "miri=true",
+            ],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\nCargo.lock\n",
+            &["full_scope=true", "miri=true"],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\n.github/actions/shared/action.yml\n",
+            &["full_scope=true", "miri=true"],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\nrust-toolchain.toml\n",
+            &["full_scope=true", "miri=true"],
+        ),
+        (
+            &[],
+            "tools/sdk/google/src/main.cc\ntools/unknown\n",
+            &["full_scope=true", "miri=true"],
         ),
         (
             &[],
@@ -112,6 +168,11 @@ fn check_dispatch() -> Result {
         env::current_exe()?,
         dir.path().join(format!("cargo{}", env::consts::EXE_SUFFIX)),
     )?;
+    fs::copy(
+        env::current_exe()?,
+        dir.path()
+            .join(format!("rustup{}", env::consts::EXE_SUFFIX)),
+    )?;
     let cli = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         cmd.env("YUKI_CLI_TRACE", &trace).env("PATH", dir.path());
@@ -122,6 +183,7 @@ fn check_dispatch() -> Result {
         &["test-plan", "--ci", "--base"],
         &["test-plan", "--ci", "--base", "--force-full"],
         &["test-plan", "--ci", "--unknown"],
+        &["ub-check", "--unknown"],
         &["test-rust"],
         &["test-rust", "--workspace", "xtask"],
         &["test-rust", "xtask", "unknown"],
@@ -135,6 +197,22 @@ fn check_dispatch() -> Result {
             String::from_utf8_lossy(&output.stderr).contains("未知"),
             "{args:?}: {output:?}"
         );
+    }
+    for args in [
+        &["provision", "--bad"][..],
+        &["provision", "--quality", "--quality"],
+        &["provision", "--cache-info"],
+        &["provision", "--cache-info", "--miri", "--quality"],
+        &["ub-check", "--isolated", "--isolated"],
+    ] {
+        assert!(!cli().args(args).output()?.status.success(), "{args:?}");
+    }
+    for name in ["--miri", "--quality", "--coverage"] {
+        let output = cli().args(["provision", name, "--cache-info"]).output()?;
+        assert!(output.status.success(), "{output:?}");
+        let fields = String::from_utf8(output.stdout)?;
+        assert_eq!(fields.lines().count(), 2);
+        assert!(fields.starts_with("key=") && fields.contains("\npath=.toolchain"));
     }
     assert_eq!(fs::read_to_string(&trace)?, "");
     for args in [
@@ -152,7 +230,7 @@ fn check_dispatch() -> Result {
         .output()?;
     assert_eq!(failed.status.code(), Some(37), "{failed:?}");
     assert_eq!(
-        fs::read_to_string(trace)?,
+        fs::read_to_string(&trace)?,
         concat!(
             "clippy --locked -p yuki-platform --all-targets -- -D warnings\n",
             "clippy --locked -p yuki-platform --all-features --all-targets -- -D warnings\n",
@@ -168,5 +246,25 @@ fn check_dispatch() -> Result {
             "check --locked --benches -p xtask\n",
         )
     );
+    for quick in [false, true] {
+        fs::write(&trace, "")?;
+        let mut cmd = cli();
+        cmd.arg("ub-check")
+            .env("YUKI_MIRI_SMALL", "ambient")
+            .env_remove("EXPECTED_SMALL");
+        if quick {
+            cmd.arg("--quick").env("EXPECTED_SMALL", "1");
+        }
+        let output = cmd.output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            fs::read_to_string(&trace)?,
+            concat!(
+                "miri setup\n",
+                "miri test -p yuki-agent-core -p yuki-agent-providers -p yuki-xtask --lib --locked\n",
+                "miri test --locked -p yuki-platform --features crash-reporting --lib --test crash_handler\n",
+            )
+        );
+    }
     Ok(())
 }

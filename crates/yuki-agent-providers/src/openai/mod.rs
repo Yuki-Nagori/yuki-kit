@@ -11,7 +11,7 @@ pub use request::{encode, encode_summary, encode_with_reasoning};
 use std::time::Instant;
 use yuki_agent_core::{Event, ResponseId, Turn};
 
-const MAX_FRAME: usize = 256 * 1024;
+const MAX_FRAME: usize = crate::protocol_limit(256 * 1024, 1024);
 const MAX_TOTAL: usize = 2 * 1024 * 1024;
 const MAX_EVENTS: usize = 16384;
 

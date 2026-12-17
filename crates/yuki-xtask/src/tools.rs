@@ -138,7 +138,7 @@ pub fn install_directory_checked_at(
     Ok(destination)
 }
 
-fn validate_cache_component(label: &str, value: &str) -> Result {
+pub(crate) fn validate_cache_component(label: &str, value: &str) -> Result {
     let valid_chars = value.bytes().all(|byte| {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
     });
@@ -153,7 +153,7 @@ fn validate_cache_component(label: &str, value: &str) -> Result {
     Ok(())
 }
 
-fn completed_install(destination: &Path, identity: &str) -> Result<bool> {
+pub(crate) fn completed_install(destination: &Path, identity: &str) -> Result<bool> {
     match fs::symlink_metadata(destination) {
         Ok(metadata) if !metadata.is_dir() => return Ok(false),
         Ok(_) => {}
@@ -202,25 +202,61 @@ pub struct CargoTool {
     pub version: &'static str,
 }
 
+fn usable_binary(path: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    executable_file(&metadata)
+}
+
+pub(crate) fn executable_file(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    metadata.is_file() && metadata.len() > 0
+}
+
 impl CargoTool {
+    pub(crate) fn directory(self, project: &Project) -> PathBuf {
+        project
+            .cache()
+            .join("tools")
+            .join(self.crate_name)
+            .join(format!("{}-{HOST_OS_NAME}-{HOST_ARCH}", self.version))
+    }
+
+    pub(crate) fn cached(self, project: &Project) -> bool {
+        usable_binary(
+            &self
+                .directory(project)
+                .join("bin")
+                .join(executable_name(self.binary_name)),
+        )
+    }
+
     /// 返回锁定工具的可执行文件路径；若缓存中尚未安装则原子安装至 `.toolchain/tools/`。
     ///
     /// # Errors
     /// 获取安装锁超时、安装失败或原子发布失败时返回错误。
     pub fn install(self, project: &Project) -> Result<PathBuf> {
-        let dir = project
-            .cache()
-            .join("tools")
-            .join(self.crate_name)
-            .join(format!("{}-{HOST_OS_NAME}-{HOST_ARCH}", self.version));
+        self.install_with_status(project).map(|(path, _)| path)
+    }
+
+    /// 返回工具路径及是否复用了已有的本地安装。
+    pub(crate) fn install_with_status(self, project: &Project) -> Result<(PathBuf, bool)> {
+        let dir = self.directory(project);
         let binary = dir.join("bin").join(executable_name(self.binary_name));
-        if binary.is_file() {
-            return Ok(binary);
+        if usable_binary(&binary) {
+            return Ok((binary, true));
         }
 
         let _lock = install_lock(project, self.crate_name)?;
-        if binary.is_file() {
-            return Ok(binary);
+        if usable_binary(&binary) {
+            return Ok((binary, true));
         }
 
         let parent = dir.parent().ok_or("工具安装目录缺少父路径")?;
@@ -237,12 +273,12 @@ impl CargoTool {
         .arg(std::path::absolute(staging.path())?)
         .arg(self.crate_name);
         command::timed(&mut cmd, INSTALL_TIMEOUT)?;
-        if !staging
-            .path()
-            .join("bin")
-            .join(executable_name(self.binary_name))
-            .is_file()
-        {
+        if !usable_binary(
+            &staging
+                .path()
+                .join("bin")
+                .join(executable_name(self.binary_name)),
+        ) {
             return Err(format!("安装未生成可执行文件 {}", self.binary_name).into());
         }
 
@@ -252,7 +288,7 @@ impl CargoTool {
             Err(error) => return Err(error.into()),
         }
         fs::rename(staging.path(), &dir)?;
-        Ok(binary)
+        Ok((binary, false))
     }
 }
 

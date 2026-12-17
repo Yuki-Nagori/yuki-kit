@@ -13,9 +13,22 @@ pub use models::{Model, Provider, SUMMARY_PROMPT, model};
 pub use request::{Tool, exchange_bytes};
 
 #[cfg(any(feature = "openai", feature = "deepseek"))]
-const MAX_ARGUMENTS: usize = 8192;
+const MAX_ARGUMENTS: usize = protocol_limit(8192, 512);
+
+// 仅 PR 的 Miri 单测缩小逐字节处理的夹具，编解码和断言共用同一边界。
 #[cfg(any(feature = "openai", feature = "deepseek"))]
-const MAX_TEXT: usize = 65536;
+const fn protocol_limit(real: usize, small: usize) -> usize {
+    if cfg!(all(test, miri))
+        && matches!(option_env!("YUKI_MIRI_SMALL"), Some(value) if matches!(value.as_bytes(), b"1"))
+    {
+        small
+    } else {
+        real
+    }
+}
+
+#[cfg(any(feature = "openai", feature = "deepseek"))]
+const MAX_TEXT: usize = protocol_limit(65536, 1024);
 #[cfg(any(feature = "openai", feature = "deepseek"))]
 const MAX_ID: usize = 256;
 /// 无载荷的失败分类，避免将远端回显或用户输入带入诊断。

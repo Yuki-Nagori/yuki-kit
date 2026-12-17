@@ -1,7 +1,11 @@
 //! 按变更路径与 Cargo 反向依赖闭包计算最小测试与验证范围。
 
 mod git_dependency;
+#[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
+mod native;
 pub use git_dependency::git_dependency_consumers;
+#[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
+pub use native::{NativePlan, NativePolicy};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -119,6 +123,143 @@ pub fn split_l1_l2(
     (direct.clone(), downstream)
 }
 
+/// 消费仓的 CI 选测策略。默认不排除任何路径，所有受影响包都触发 Miri。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CiPolicy<'a> {
+    /// 交由独立检查负责的仓库相对路径。以 / 结尾的项匹配目录内文件，其余精确匹配。
+    /// 使用 Git 的 / 分隔符，不支持通配符。仅配置不参与 Rust 构建的输入。
+    pub independent_paths: &'a [&'a str],
+    /// 运行 Miri 的工作区包（包括额外集成测试）。空列表表示任意包。
+    pub miri_packages: &'a [&'a str],
+}
+
+// 根目录本身也可能是包。共享构建输入必须先于包目录归属判定。
+fn shared_input(path: &Path) -> bool {
+    [
+        Path::new("Cargo.toml"),
+        Path::new("Cargo.lock"),
+        Path::new("rust-toolchain"),
+        Path::new("rust-toolchain.toml"),
+        Path::new("deny.toml"),
+    ]
+    .contains(&path)
+        || path.starts_with(".cargo")
+        || path.starts_with(".github/actions")
+}
+
+impl CiPolicy<'_> {
+    fn independent(&self, path: &str) -> bool {
+        self.independent_paths.iter().any(|rule| {
+            if rule.ends_with('/') {
+                path.starts_with(rule)
+            } else {
+                path == *rule
+            }
+        })
+    }
+
+    /// 在解析依赖前排除独立路径。仅非空差异全部独立时返回 None。
+    /// 强制全量或原始差异为空时始终返回全量计划。
+    ///
+    /// # Errors
+    /// 锁定元数据无法加载或解析图不完整时返回错误。
+    pub fn plan(
+        &self,
+        project: &Project,
+        paths: &[String],
+        force_full: bool,
+    ) -> Result<Option<ChangePlan>> {
+        self.plan_excluding(project, paths, force_full, |_| false)
+    }
+
+    fn plan_excluding(
+        &self,
+        project: &Project,
+        paths: &[String],
+        force_full: bool,
+        mut separate: impl FnMut(&str) -> bool,
+    ) -> Result<Option<ChangePlan>> {
+        if force_full || paths.is_empty() {
+            return full_or_incremental(project, &[]).map(Some);
+        }
+        let remaining: Vec<_> = paths
+            .iter()
+            .filter(|path| {
+                let relative = Path::new(path);
+                path.as_str() == NON_UTF8_PATH
+                    || shared_input(relative)
+                    || relative.starts_with(".githooks")
+                    || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+                    || (!self.independent(path) && !separate(path))
+            })
+            .cloned()
+            .collect();
+        if remaining.is_empty() {
+            return Ok(None);
+        }
+        full_or_incremental(project, &remaining).map(Some)
+    }
+
+    /// 全量回退始终运行 Miri，增量计划同时检查直接变更和受影响的消费者。
+    #[must_use]
+    pub fn needs_miri(&self, plan: &ChangePlan) -> bool {
+        plan.full_scope
+            || plan.packages.iter().any(|pkg| {
+                self.miri_packages.is_empty() || self.miri_packages.contains(&pkg.as_str())
+            })
+    }
+
+    /// 写出原始路径数、包矩阵、rust 和 miri 门禁，供 GitHub Actions 消费。
+    /// 仅文档或独立路径时 rust 为 false，hooks 变更仍需检查。
+    ///
+    /// # Errors
+    /// 计划计算失败或无法写入输出时返回错误。
+    pub fn write_ci_plan(
+        &self,
+        project: &Project,
+        paths: &[String],
+        force_full: bool,
+        output: impl Write,
+    ) -> Result<ChangePlan> {
+        let plan = self.plan(project, paths, force_full)?;
+        self.write_outputs(plan, paths.len(), output)
+    }
+
+    fn write_outputs(
+        &self,
+        plan: Option<ChangePlan>,
+        count: usize,
+        mut output: impl Write,
+    ) -> Result<ChangePlan> {
+        let rust = plan.as_ref().is_some_and(|plan| !plan.docs_only);
+        let plan = plan.unwrap_or_default();
+        write_plan(&plan, count, &mut output)?;
+        writeln!(output, "rust={rust}")?;
+        writeln!(output, "miri={}", self.needs_miri(&plan))?;
+        Ok(plan)
+    }
+}
+
+fn full_or_incremental(project: &Project, paths: &[String]) -> Result<ChangePlan> {
+    let resolved = metadata::load_resolved_locked(project)?;
+    let workspace = metadata::parse_workspace_metadata(&resolved)?;
+    if paths.is_empty() {
+        Ok(ChangePlan::full(&workspace))
+    } else {
+        Ok(plan_for_paths_with_resolved(
+            paths,
+            &workspace,
+            project.root(),
+            &resolved,
+        )?)
+    }
+}
+
+fn write_plan(plan: &ChangePlan, count: usize, mut output: impl Write) -> Result {
+    writeln!(output, "changed_files={count}")?;
+    plan.write_github_outputs(&mut output)
+}
+
 /// 使用锁定的 Cargo 解析图，按仓库相对路径写出变更数量与 GitHub Actions 计划。
 /// 强制全量或无变更路径时，所有工作区包进入 L2。
 ///
@@ -130,15 +271,8 @@ pub fn write_ci_plan(
     force_full: bool,
     mut output: impl Write,
 ) -> Result<ChangePlan> {
-    let resolved = metadata::load_resolved_locked(project)?;
-    let workspace = metadata::parse_workspace_metadata(&resolved)?;
-    let plan = if force_full || changed_paths.is_empty() {
-        ChangePlan::full(&workspace)
-    } else {
-        plan_for_paths_with_resolved(changed_paths, &workspace, project.root(), &resolved)?
-    };
-    writeln!(output, "changed_files={}", changed_paths.len())?;
-    plan.write_github_outputs(&mut output)?;
+    let plan = full_or_incremental(project, if force_full { &[] } else { changed_paths })?;
+    write_plan(&plan, changed_paths.len(), &mut output)?;
     Ok(plan)
 }
 
@@ -488,16 +622,7 @@ fn classify_paths(
             plan.hooks = true;
             continue;
         }
-        let is_global_input = [
-            Path::new("Cargo.toml"),
-            Path::new("Cargo.lock"),
-            Path::new("rust-toolchain.toml"),
-            Path::new("deny.toml"),
-            Path::new(".cargo/config.toml"),
-        ]
-        .contains(&relative_path)
-            || relative_path.starts_with(".github");
-        if is_global_input {
+        if shared_input(relative_path) || relative_path.starts_with(".github") {
             plan.full_scope = true;
             continue;
         }

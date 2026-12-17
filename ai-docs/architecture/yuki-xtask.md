@@ -41,6 +41,95 @@ LLVM 和 Qt 分别由 `llvm`、`qt` feature 启用官方制品目录。默认构
 
 库测试运行 `cargo test --locked -p yuki-xtask --all-features`。工作区命令、hooks 和制品安装参数由 [xtask](xtask.md) 定义。
 
+## 消费仓 CI 选测与 Miri
+
+消费仓的 xtask 通过 [CiPolicy](../../crates/yuki-xtask/src/test_scope.rs) 配置独立检查与 Miri 包。以下示例运行在消费仓根目录，`base` 由调用方解析，输出供 CI 读取。使用显式 Git 基线，Git 或元数据错误向上传递。
+
+```rust
+use yuki_xtask::{Result, paths::Project, test_scope::{self, CiPolicy}};
+
+fn plan(project: &Project, base: &str, full: bool) -> Result {
+    let policy = CiPolicy {
+        independent_paths: &["dist/", ".github/workflows/dist.yml"],
+        miri_packages: &["engine"],
+    };
+    let paths = test_scope::collect_changed_paths(project, Some(base))?;
+    policy.write_ci_plan(project, &paths, full, std::io::stdout().lock())?;
+    Ok(())
+}
+```
+
+- 目录规则以 `/` 结尾，文件精确匹配，不解析通配符。独立检查必须覆盖这些输入。默认不排除路径。根清单、锁文件、工具链、deny.toml、.cargo/、.github/actions/ 和 .githooks/ 受保护，不接受独立路径或原生目录分流。`plan` 仅在非空差异完全独立时返回 `None`，此时不读取 Cargo 元数据。强制全量和空差异优先回退。
+- `write_ci_plan` 保留原始 `changed_files` 和包矩阵，增加 `rust` 和 `miri`。只涉及文档和独立输入时两者关闭。全量时两者开启。增量时 Miri 包列表与 L1、L2 并集求交，空列表表示任意受影响包。列出额外集成测试的包。旧的自由函数保留原有输出字段，根包工作区内的共享构建输入同样回退全量。
+- PR 调用 `diagnostics::MiriMode::Quick.run(project, &spec)`。手动与周检用 `Full`。自定义目标用相同模式的 `command(project)` 构造命令。旧的 `miri` 和 `miri_command` 使用 Full，清除继承的尺寸开关。Quick 为子进程设置 `YUKI_MIRI_SMALL=1`。消费仓须在 `cfg(all(test, miri))` 下通过 `option_env!` 读取开关，按比例缩小夹具和对应边界，保留所有断言。[协议示例](../../crates/yuki-agent-providers/src/lib.rs)展示这种约定。未接入开关的测试保持原样。
+- `diagnostics::dependency_audit` 直接报告本地工具命中、安装和审计耗时。恢复成品缓存时还可记录 [cargo-tool-cache](../../.github/actions/cargo-tool-cache/action.yml) 的 `cache-hit`。每次都重新执行四项审计。
+
+## 按需准备与编译缓存
+
+消费仓把检查计划转换为布尔条件，传给 [`Provision`](../../crates/yuki-xtask/src/provision.rs)。空计划不探测工具、不创建缓存。下例中的 `audit`、`miri` 和 `coverage` 由调用方提供，Miri 可直接使用 `policy.needs_miri(plan)`。恢复和保存函数由消费仓接入自己的 CI。
+
+```rust
+use yuki_xtask::{
+    Result, diagnostics::MiriHome, paths::Project,
+    provision::{Cache, Provision, Tool}, tools::CARGO_DENY,
+};
+
+fn prepare(
+    project: &Project, audit: bool, miri: bool, coverage: bool,
+    mut restore: impl FnMut(&Cache) -> Result,
+    mut save: impl FnMut(&Cache) -> Result,
+) -> Result {
+    let plan = Provision::new(project)
+        .when(audit, Tool::Cargo(CARGO_DENY))
+        .when(miri, Tool::Miri(MiriHome::Isolated))
+        .when(coverage, Tool::Coverage);
+    for tool in plan.tools() {
+        if let Some(cache) = tool.cache(project)? {
+            restore(&cache)?;
+        }
+    }
+    plan.run_each(|item| {
+        if let Some(cache) = item.cache {
+            save(&cache)?;
+        }
+        Ok(())
+    })
+}
+```
+
+- `Tool::cache` 只计算键和目录。Cargo 工具使用宿主、包、可执行文件和锁定版本。自定义工具传入 `tools::CargoTool`。覆盖率会合并重复的 cargo-llvm-cov，并检查当前 Rust 的 llvm-tools。组件不归入 Cargo 工具缓存。
+- 启用 `llvm` 或 `qt` 后，可追加 `.when(cpp, Tool::Llvm)` 或 `.when(qt, Tool::Qt)`。两者按版本、宿主和归档清单独立恢复。可用 `llvm_extractor` 和 `qt_extractor` 分别指定 Windows 7-Zip 和 CMake。
+- `run()` 汇总成功结果，`run_each` 每项成功就通知，准备或回调失败即停止。用 `Prepared.path` 获取工具入口或原生安装根。记录 `cached` 和 `elapsed` 区分本地复用与准备时间。调用方负责限制可信缓存来源、写入权限和精确命中跳过上传，必要时给键追加镜像或 ABI 标识。安装标记与文件检查无法验证不可信缓存。
+- `MiriHome::Isolated.run(project, mode, &spec)` 使用独立的 `.toolchain/miri/rustup`，仅归档这个目录。`.toolchain/miri/sysroot` 和 `target/miri-isolated` 在执行时生成。若组件清单完整但源码或入口残缺，准备失败，须更换损坏的缓存。共享模式沿用用户工具链，不导出缓存。
+
+开启 [`compiler-cache`](../../crates/yuki-xtask/src/compiler_cache.rs) 后自行提供 `CompilerCache` 的后端、程序路径、绝对缓存目录和可选大小。对首次 CMake 配置、构建和 Cargo 命令分别调用 `configure(&mut command)`，执行后用 `stats()?` 读取原始统计。ccache 按编译器内容校验，sccache 还设置 Rust 包装器并关闭增量编译。使用独立 runner 或独立服务端，避免复用其他目录的 sccache 进程。
+
+对象缓存用 `CacheKeys::new(backend, host, fingerprint, run, attempt)` 生成恢复前缀与本次唯一保存键。指纹应覆盖工具链、SDK、目标和构建配置。可信构建成功后保存对象，工具准备与对象缓存分开管理。
+
+## 可选 C++ 与 Qt 检查
+
+消费仓按需开启 `cpp-tools`（clang_format、clang_tidy）或 `qt-tools`（qmlformat、qmllint），也可用 `features = ["cpp-tools", "qt-tools"]` 同时开启。两者共用 `native_build::ctest`、`test_scope::NativePolicy` 和根级 `FormatMode`。选测描述受影响的文件类型，输出字段不随编译开关变化。下游按需调度已接入的工具。在上述示例中用下面的调用替换 `policy.write_ci_plan(...)`。两个开关都不引入下载依赖。只在需要安装制品时另选 `llvm` 或 `qt`。
+
+```rust
+let native = yuki_xtask::test_scope::NativePolicy {
+    roots: &["desktop/", "view/"],
+    bridge_packages: &["engine"],
+};
+native.write_ci_plan(&policy, project, &paths, full, std::io::stdout().lock())?;
+```
+
+[NativePolicy](../../crates/yuki-xtask/src/test_scope/native.rs) 只分流显式目录下不参与 Cargo 构建的原生文件。不要把这些目录再放进 `independent_paths`，后者优先跳过。把 Rust 绑定、生成器、构建脚本所在包列入 `bridge_packages`。保留 Rust 输出并追加以下信号。
+
+| 输入 | 启用的原生检查 |
+| --- | --- |
+| C/C++、Objective-C 或 Objective-C++ 实现文件 | `native`、`cpp` |
+| QML、qmldir、QML 类型或脚本 | `native`、`qml` |
+| 头文件、CMake、桥接包或全量回退 | `native`、`cpp`、`cmake`、`qml`、`native_full` |
+
+未知输入保留 Rust 归属检查。独立原生目录内未知的非文档文件扩大原生检查。消费仓根据自己的构建图决定测试组和运行时依赖，可组合 [native-test-scope](#native-分层选测)。
+
+[cpp_tools](../../crates/yuki-xtask/src/cpp_tools.rs) 和 [qt_tools](../../crates/yuki-xtask/src/qt_tools.rs) 接收显式可执行文件路径。用 `clang_format`、`qmlformat` 的 `FormatMode::Check` 检查，`Write` 原地改写。空列表跳过。QML 检查按 UTF-8 比较，忽略 CRLF 与 LF 差异。`clang_tidy` 使用已有编译数据库，调用方配置检查规则，可配合 `tidy-cache`。`qmllint` 通过 CMake 构建 Qt 生成的 `all_qmllint` 目标，`ctest` 拒绝空测试集。这三个命令由调用方配置环境后交给 `command::run`。混合路径和回退示例见[选测集成测试](../../crates/yuki-xtask/tests/ci_policy.rs)。
+
 ## Native 分层选测
 
 可选 feature `native-test-scope` 独立于 Qt 下载与工具链安装。产品从配置后的构建图导出 UTF-8 TSV，每行分别为 `module 名称`、`edge 提供方 消费方` 或 `test 模块 组名`，字段以单个制表符分隔。产品负责完整性、运行时边和测试组到执行器的映射。每个模块至少关联一个组。组名必须唯一标识一组可独立执行的测试，多模块可共享同组。
