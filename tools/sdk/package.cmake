@@ -26,5 +26,7 @@ if(NOT _result EQUAL 0)
   message(FATAL_ERROR "打包失败（退出码 ${_result}）：${_archive}")
 endif()
 file(SHA256 "${_archive}" _sha)
-file(WRITE "${PKG_DIST}/${PKG_NAME}-${PKG_VERSION}-${PKG_TRIPLE}.sha256" "${_sha}\n")
+# 固定为 64 个十六进制字符加 LF，跨平台消费时不会残留 CR。
+file(CONFIGURE OUTPUT "${PKG_DIST}/${PKG_NAME}-${PKG_VERSION}-${PKG_TRIPLE}.sha256"
+     CONTENT "@_sha@\n" @ONLY NEWLINE_STYLE UNIX)
 message(STATUS "package：${_archive}（SHA256 ${_sha}）")
