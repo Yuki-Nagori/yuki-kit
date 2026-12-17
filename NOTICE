@@ -1,0 +1,22 @@
+Yuki Kit
+
+The four Rust libraries, tests and toolchain are derived from
+https://github.com/Jack-Lab-at-EIT/yuki-kit
+f033bb0848ab08259d03510cb356a28f9a445efa
+Copyright 2026 Yuki. Apache License 2.0.
+
+The command parallelism, directory synchronization and compilation database
+changes incorporate code from https://github.com/VibeSTEM/vibestem-kit
+2714994ae3860997a53b6eae03571227acf53904
+Copyright 2026 VibeSTEM contributors. Apache License 2.0.
+No grid layout code is included.
+
+The GoogleTest workflow, packaging script and self-check are derived from
+https://github.com/Jack-Lab-at-EIT/sdk-packaging
+ba568a6fada3af87f83bcfb798debafbd69d511b
+Copyright 2026 Jack Lab at EIT. Apache License 2.0.
+
+Modifications include the independent workspace, provider features, integration
+tests, bounded file comparisons, GoogleMock packaging and relocatable SDK tests.
+GoogleTest and GoogleMock are built separately. Each SDK contains the upstream
+BSD-3-Clause license at share/licenses/GoogleTest/LICENSE.

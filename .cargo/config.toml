@@ -1,0 +1,2 @@
+[alias]
+quality = "run --locked --quiet --package xtask"

@@ -1,0 +1,22 @@
+name: Rust
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  quality:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - run: cargo fetch --locked
+      - run: cargo quality
+      - run: cargo test --locked -p yuki-platform --features file-publication,crash-reporting,sdk-discovery
+      - run: cargo test --locked -p yuki-xtask --features tidy-cache,native-test-scope
+      - run: bash .cargo/check-features.sh
