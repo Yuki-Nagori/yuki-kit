@@ -1,13 +1,23 @@
 //! 每个场景用独立进程测量，避免峰值 RSS 混入其他场景。
+use std::path::Path;
 use std::time::Instant;
 use yuki_xtask::{
-    compile_database::{CompileCommand, write},
+    compile_database::{CompileCommand, read, write},
     tools::Staging,
 };
 
 fn main() -> yuki_xtask::Result {
     let mut args = std::env::args().skip(1);
-    let count: usize = args.next().ok_or("missing command count")?.parse()?;
+    let first = args.next().ok_or("missing command count or publish")?;
+    if first == "publish" {
+        let input = args.next().ok_or("missing source database")?;
+        let output = args.next().ok_or("missing destination database")?;
+        let commands = read(Path::new(&input))?;
+        write(Path::new(&output), &commands)?;
+        assert_eq!(read(Path::new(&output))?, commands);
+        return Ok(());
+    }
+    let count: usize = first.parse()?;
     let changed = match args.next().as_deref() {
         Some("same") => false,
         Some("changed") => true,

@@ -240,6 +240,68 @@ mod tests {
     }
 
     #[test]
+    fn replacement_keeps_the_previous_file_under_its_other_name() -> io::Result<()> {
+        let fixture = Staging::temporary()?;
+        let target = fixture.path().join("current");
+        let previous = fixture.path().join("previous");
+        fs::write(&target, b"old")?;
+        fs::hard_link(&target, &previous)?;
+        let staged = StagedFile::prepare(&target, |writer| writer.write_all(b"new"))?;
+        staged.commit(PublishMode::Replace)?;
+        assert_eq!(fs::read(target)?, b"new");
+        assert_eq!(fs::read(previous)?, b"old");
+        assert_eq!(fs::read_dir(fixture.path())?.count(), 2);
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn native_name_never_overwrites_its_lossy_spelling() -> io::Result<()> {
+        #[cfg(unix)]
+        let name = {
+            use std::os::unix::ffi::OsStrExt;
+            std::ffi::OsStr::from_bytes(b"data-\xff").to_owned()
+        };
+        #[cfg(windows)]
+        let name = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x64, 0xd800])
+        };
+        let fixture = Staging::temporary()?;
+        let target = fixture.path().join(&name);
+        let alias = fixture.path().join(name.to_string_lossy().as_ref());
+        // 部分 macOS 卷拒绝非法 UTF-8，先用原生文件操作确认该名称能否落盘。
+        let probe = fs::write(&target, b"old");
+        if probe.is_ok() {
+            fs::remove_file(&target)?;
+        }
+        let staged = StagedFile::prepare(&target, |writer| writer.write_all(b"new"))?;
+        let result = staged.commit(PublishMode::NoReplace);
+        assert!(!alias.try_exists()?);
+        #[cfg(target_os = "macos")]
+        if probe.is_err() {
+            assert!(result.is_err());
+            assert_eq!(fs::read_dir(fixture.path())?.count(), 0);
+            fs::write(&alias, b"unrelated")?;
+            let staged = StagedFile::prepare(&target, |writer| writer.write_all(b"updated"))?;
+            assert!(staged.commit(PublishMode::Replace).is_err());
+            assert_eq!(fs::read(alias)?, b"unrelated");
+            assert_eq!(fs::read_dir(fixture.path())?.count(), 1);
+            return Ok(());
+        }
+        probe?;
+        result?;
+        assert_eq!(fs::read(&target)?, b"new");
+        fs::write(&alias, b"unrelated")?;
+        StagedFile::prepare(&target, |writer| writer.write_all(b"updated"))?
+            .commit(PublishMode::Replace)?;
+        assert_eq!(fs::read(target)?, b"updated");
+        assert_eq!(fs::read(alias)?, b"unrelated");
+        assert_eq!(fs::read_dir(fixture.path())?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn failed_replace_preserves_directory() -> io::Result<()> {
         let fixture = Staging::temporary()?;
         let target = fixture.path().join("occupied");
