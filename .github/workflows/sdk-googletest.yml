@@ -1,0 +1,89 @@
+name: GoogleTest + GoogleMock SDK
+on:
+  pull_request:
+    paths:
+      - tools/sdk/**
+      - .github/workflows/sdk-googletest.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish all three verified archives from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+env:
+  VERSION: 1.18.0
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            triple: macos-arm64
+          - os: ubuntu-24.04
+            triple: linux-x86_64
+          - os: windows-2022
+            triple: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: google/googletest
+          ref: 063de7e9578f82b369302001269680b4b1553359
+          path: sdk-build/googletest
+          persist-credentials: false
+      - name: Build and test relocated archive
+        shell: bash
+        run: bash tools/sdk/googletest.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: googletest-${{ env.VERSION }}-${{ matrix.triple }}
+          path: sdk-build/dist/*
+          if-no-files-found: error
+          compression-level: 0
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: sdk-googletest-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: googletest-${{ env.VERSION }}-*
+          merge-multiple: true
+          path: sdk-build/dist
+      - name: Verify exact asset set and create a new release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=()
+          for triple in macos-arm64 linux-x86_64 windows-x86_64; do
+            base="sdk-build/dist/googletest-$VERSION-$triple"
+            test "$(sha256sum "$base.tar.gz" | cut -d' ' -f1)" = "$(cat "$base.sha256")"
+            assets+=("$base.tar.gz" "$base.sha256")
+          done
+          tag="sdk-googletest-$VERSION"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            echo "Refusing to replace existing tag $tag" >&2
+            exit 1
+          fi
+          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" \
+            --title "GoogleTest + GoogleMock $VERSION" --latest=false \
+            --notes-file "tools/sdk/releases/googletest-$VERSION.md"
