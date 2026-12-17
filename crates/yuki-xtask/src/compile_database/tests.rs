@@ -183,21 +183,35 @@ fn resolves_relative_directory_against_database_location() -> Result<(), String>
     Ok(())
 }
 
-#[cfg(all(unix, not(miri)))]
+#[cfg(all(any(unix, windows), not(miri)))]
 #[test]
-fn failed_serialization_preserves_previous_database() -> Result<(), String> {
+fn failed_serialization_preserves_previous_database() -> crate::Result {
     use std::ffi::OsString;
+    use std::fs;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt;
 
     let root = temporary_directory()?;
     let path = root.path().join("compile_commands.json");
     let original = command();
     write(&path, std::slice::from_ref(&original))?;
 
+    let before = fs::read(&path)?;
+    #[cfg(unix)]
+    let name = OsString::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    let name = OsString::from_wide(&[0xd800]);
     let mut invalid = command();
-    invalid.file = PathBuf::from(OsString::from_vec(vec![0xff]));
-    assert!(write(&path, &[command(), invalid]).is_err());
+    invalid.file = name.into();
+    let error = write(&path, &[command(), invalid])
+        .err()
+        .ok_or("unexpected publication success")?;
+    assert!(error.contains(&path.display().to_string()));
+    assert_eq!(fs::read(&path)?, before);
     assert_eq!(read(&path)?, [original]);
+    assert_eq!(fs::read_dir(root.path())?.count(), 1);
 
     let mut replacement = command();
     replacement.output = Some("new.o".into());
@@ -357,34 +371,54 @@ fn unchanged_keeps_identity_and_changed_replaces_whole_database() -> crate::Resu
     Ok(())
 }
 
-#[cfg(all(unix, not(miri)))]
+#[cfg(all(any(unix, windows), not(miri)))]
 #[test]
-fn identical_symlink_is_replaced_without_touching_target() -> crate::Result {
+fn symlink_is_replaced_without_touching_target() -> crate::Result {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
     let root = temporary_directory()?;
     let outside = root.path().join("outside");
     let dir = root.path().join("build");
     std::fs::create_dir(&dir)?;
     let path = dir.join("compile_commands.json");
     write(&outside, &[command()])?;
-    std::os::unix::fs::symlink(&outside, &path)?;
-    write(&path, &[command()])?;
-    assert!(path.symlink_metadata()?.is_file());
-    write(&path, &[])?;
-    assert_eq!(read(&outside)?, [command()]);
+    // 先验证同内容不能短路，再从新的链接验证不同内容不会写穿目标。
+    for entries in [vec![command()], vec![]] {
+        let link = symlink(&outside, &path);
+        #[cfg(windows)]
+        if link.as_ref().is_err_and(|e| e.raw_os_error() == Some(1314)) {
+            eprintln!("Windows 当前账户无创建符号链接权限，未验证链接替换");
+            return Ok(());
+        }
+        link?;
+        write(&path, &entries)?;
+        assert!(path.symlink_metadata()?.is_file());
+        assert_eq!(read(&path)?, entries);
+        assert_eq!(read(&outside)?, [command()]);
+        std::fs::remove_file(&path)?;
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
+    }
     Ok(())
 }
 
-#[cfg(all(unix, not(miri)))]
+#[cfg(not(miri))]
 #[test]
-fn serialization_failure_preserves_previous_database() -> crate::Result {
-    use std::os::unix::ffi::OsStringExt;
+fn failed_rename_preserves_occupied_directory_and_cleans_staging() -> crate::Result {
+    use std::fs;
     let root = temporary_directory()?;
     let path = root.path().join("compile_commands.json");
-    write(&path, &[command()])?;
-    let mut invalid = command();
-    invalid.file = std::ffi::OsString::from_vec(vec![0xff]).into();
-    assert!(write(&path, &[invalid]).is_err());
-    assert_eq!(read(&path)?, [command()]);
+    fs::create_dir(&path)?;
+    let marker = path.join("keep");
+    fs::write(&marker, b"original")?;
+    let error = write(&path, &[command()])
+        .err()
+        .ok_or("unexpected publication success")?;
+    assert!(error.contains(&path.display().to_string()));
+    assert_eq!(fs::read(marker)?, b"original");
+    assert_eq!(fs::read_dir(root.path())?.count(), 1);
     Ok(())
 }
 
@@ -395,9 +429,13 @@ fn detects_same_length_change_beyond_first_chunk() -> crate::Result {
     let path = root.path().join("compile_commands.json");
     let mut entry = command();
     entry.command = Some("x".repeat(128 * 1024));
-    write(&path, &[entry.clone()])?;
+    write(&path, std::slice::from_ref(&entry))?;
+    let before = std::fs::read(&path)?;
     entry.output = Some("next.o".into());
-    write(&path, &[entry.clone()])?;
+    write(&path, std::slice::from_ref(&entry))?;
+    let after = std::fs::read(&path)?;
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before[..128 * 1024], after[..128 * 1024]);
     assert_eq!(read(&path)?, [entry]);
     Ok(())
 }

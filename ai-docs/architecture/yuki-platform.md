@@ -62,3 +62,20 @@ yuki-platform = { workspace = true, features = ["test-support"] }
 Windows 只按目标名访问，停用 windows-native-keyring-store 的默认 search，保留原生读写、缓冲清理和目标名。Linux 采用 crypto-rust 与 vendored libdbus，运行仍需可访问的 Secret Service。凭据后端的目标平台验证见[CI 与质量入口](../standards/ci.md)。
 
 Linux 默认将 libdbus 一起编译，调用方仍须提供运行时的凭据服务。Windows 后端关闭搜索，继续使用 account.service 目标。
+
+## 跨平台契约矩阵
+
+下表列出各平台应观察到的结果。测试位置指向库内回归，运行记录和消费方调用点见[任务 002](../task/002-platform-contracts.md)。
+
+| 场景 | Linux 与 macOS | Windows | 验证位置 |
+| --- | --- | --- | --- |
+| 同目录提交 | Replace 替换目录项，旧硬链接仍读到原内容。NoReplace 遇到已有目标保留原件，原子无覆盖重命名不可用时可退回硬链接 | Replace 同样保留旧硬链接。NoReplace 通过 MoveFileExW 禁止覆盖 | [发布测试](../../crates/yuki-platform/src/file_publication.rs) |
+| 非 UTF-8 名称 | 使用原始字节，文件系统拒绝该名称时不得改写有损转换后的同形文件 | 保留未配对代理项，原生无覆盖接口拒绝内嵌 NUL | [原生路径用例](../../crates/yuki-platform/src/file_publication.rs) |
+| Windows 设备名 | 在任意宿主上都可检查 Windows 组件 | 完整组件识别 COM¹.vtu 和 CON .vtu，传统 stem 判断不接受 COM¹ 或带尾空格的 CON | [两种输入契约](../../crates/yuki-platform/src/lib.rs) |
+| 读中取消 | visit_checked 在交付和成功 EOF 前复查，visit 可能交付当前块 | 同左，发布前仍由宿主复查 | [分块读取](../../crates/yuki-platform/src/chunked.rs) |
+| 超时临界点 | 轮询先检查耗时，达到时限即进入超时清理 | 同左，进程树清理受 taskkill 限制 | [轮询测试](../../crates/yuki-platform/src/process.rs) |
+| 退出码转发 | 普通退出取低 8 位，信号按 128 加信号号并封顶 255 | 普通退出取低 8 位，无法表示时用回退码 | [状态转换](../../crates/yuki-platform/src/process.rs) |
+| crash-reporting | 子进程写日志并保留 SIGSEGV | 子进程写日志并保留异常码 0xC0000005 | [崩溃子进程](../../crates/yuki-platform/src/crash.rs) |
+| sdk-discovery | macOS 调用 xcrun 并检查目录，Linux 查询 Apple SDK 返回 None | Windows MSVC 目标查找 cl.exe 环境，找不到时返回错误 | [探测实现](../../crates/yuki-platform/src/sdk.rs)，实际 SDK 由消费方验证 |
+
+文件发布成功只说明目标已提交。需要区分目录同步失败的调用方须保留“已提交但耐久性存疑”状态，避免按未提交重试。
