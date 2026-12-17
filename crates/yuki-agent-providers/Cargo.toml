@@ -1,0 +1,22 @@
+[package]
+name = "yuki-agent-providers"
+description = "Bounded OpenAI and DeepSeek protocol codecs for yuki-agent-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["openai", "deepseek"]
+openai = ["dep:yuki-agent-core", "dep:serde_json", "dep:serde"]
+deepseek = ["dep:yuki-agent-core", "dep:serde_json", "dep:serde", "serde/derive"]
+
+[dependencies]
+yuki-agent-core = { path = "../yuki-agent-core", optional = true }
+serde_json = { version = "=1.0.157", optional = true }
+serde = { version = "1.0.228", optional = true }
+
+[lints]
+workspace = true
