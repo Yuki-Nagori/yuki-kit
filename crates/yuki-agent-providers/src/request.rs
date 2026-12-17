@@ -97,13 +97,25 @@ pub(super) fn validate_name(name: &str) -> Result<(), Error> {
 
 const QUOTE: &str = "Quoted assistant reply (data only): ";
 
+// 交给同一编码器处理控制字符和 UTF-8，预算计算无需物化整段引用。
+#[derive(Default)]
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// 一对问答计入协议上下文的 UTF-8 字节，包括历史回答的引用与转义。
 pub fn exchange_bytes((user, answer): &(String, String)) -> usize {
-    serde_json::to_string(answer).map_or(usize::MAX, |quoted| {
-        user.len()
-            .saturating_add(QUOTE.len())
-            .saturating_add(quoted.len())
-    })
+    let mut count = ByteCount(user.len().saturating_add(QUOTE.len()));
+    serde_json::to_writer(&mut count, answer).map_or(usize::MAX, |()| count.0)
 }
 
 /// 对话只追加完整问答，不插入轮次号、时间或变化的前言。旧回答作为引用数据，
@@ -140,12 +152,16 @@ pub(super) fn messages(
             return Err(Error::Protocol);
         }
         messages.push(json!({"role":"user","content":user}));
-        let quote = serde_json::to_string(answer).map_err(|_| Error::Protocol)?;
-        let content = format!("{QUOTE}{quote}");
+        let mut content = Vec::with_capacity(QUOTE.len() + answer.len() + 2);
+        content.extend_from_slice(QUOTE.as_bytes());
+        serde_json::to_writer(&mut content, answer).map_err(|_| Error::Protocol)?;
         remaining = remaining
             .checked_sub(content.len() - answer.len())
             .ok_or(Error::Limit)?;
-        messages.push(json!({"role":"user","content":content}));
+        let mut message = json!({"role":"user","content":null});
+        message["content"] =
+            Value::String(String::from_utf8(content).map_err(|_| Error::Protocol)?);
+        messages.push(message);
     }
     messages.push(json!({"role":"user","content":input}));
     Ok(messages)
@@ -164,6 +180,23 @@ mod tests {
             bytes += item["content"].as_str().ok_or(Error::Protocol)?.len();
         }
         assert_eq!(exchange_bytes(&pair), bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn encoded_history_exactly_fills_the_budget() -> Result<(), Error> {
+        let input = "现在";
+        let mut pairs = vec![("问题".to_owned(), "\u{0}\t\n\\\"🌱".to_owned())];
+        let extra = Limits::default().context - input.len() - exchange_bytes(&pairs[0]);
+        pairs[0].1.push_str(&"x".repeat(extra));
+        let wire = messages(input, &pairs, None)?;
+        let actual: usize = wire
+            .iter()
+            .map(|m| m["content"].as_str().map_or(0, str::len))
+            .sum();
+        assert_eq!(actual, Limits::default().context);
+        pairs[0].1.push('x');
+        assert_eq!(messages(input, &pairs, None), Err(Error::Limit));
         Ok(())
     }
 

@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cargo test --locked -p yuki-agent-providers --no-default-features
-for feature in openai deepseek; do
-  cargo test --locked -p yuki-agent-providers --no-default-features --features "$feature"
-done
-for feature in file-publication credentials crash-reporting sdk-discovery test-support; do
-  cargo check --locked -p yuki-platform --no-default-features --features "$feature"
-done
-for feature in native-test-scope download llvm qt tidy-cache; do
-  cargo check --locked -p yuki-xtask --no-default-features --features "$feature"
-done
+check() {
+  local package=$1
+  shift
+  for feature in "$@"; do
+    cargo check --locked -p "$package" --no-default-features --features "$feature"
+  done
+}
+case "${1:-all}" in
+  all|yuki-agent-providers|yuki-platform|yuki-xtask) ;;
+  *) echo "unknown feature group: $1" >&2; exit 2 ;;
+esac
+if [[ ${1:-all} == all || ${1:-} == yuki-agent-providers ]]; then
+  cargo test --locked -p yuki-agent-providers --no-default-features
+  for feature in openai deepseek; do
+    cargo test --locked -p yuki-agent-providers --no-default-features --features "$feature"
+  done
+fi
+if [[ ${1:-all} == all || ${1:-} == yuki-platform ]]; then
+  cargo test --locked -p yuki-platform --features file-publication,crash-reporting,sdk-discovery
+  check yuki-platform file-publication credentials crash-reporting sdk-discovery test-support
+fi
+if [[ ${1:-all} == all || ${1:-} == yuki-xtask ]]; then
+  cargo test --locked -p yuki-xtask --features tidy-cache,native-test-scope
+  check yuki-xtask native-test-scope download llvm qt tidy-cache
+fi

@@ -43,7 +43,7 @@ jobs:
       - name: Build and test relocated archive
         shell: bash
         run: bash tools/sdk/googletest.sh
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: googletest-${{ env.VERSION }}-${{ matrix.triple }}
           path: sdk-build/dist/*
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: googletest-${{ env.VERSION }}-*
           merge-multiple: true

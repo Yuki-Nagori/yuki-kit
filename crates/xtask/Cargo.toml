@@ -1,13 +1,29 @@
 [package]
 name = "xtask"
+description = "Thin workspace runner binary for yuki-kit backed by yuki-xtask"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
+default-run = "xtask"
+
+[[bin]]
+name = "kit-git-hook"
+path = "../../.githooks/hooks.rs"
+
+[features]
+llvm = ["yuki-xtask/llvm"]
+qt = ["yuki-xtask/qt"]
 
 [dependencies]
 yuki-xtask = { path = "../yuki-xtask" }
 
 [lints]
 workspace = true
+
+# CLI 夹具以自身模拟 Cargo，直接接收各子命令的参数。
+[[test]]
+name = "cli"
+harness = false

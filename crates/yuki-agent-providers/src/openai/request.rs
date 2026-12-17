@@ -109,14 +109,17 @@ fn encode_request(
     let tools: Vec<_> = function.into_iter().collect();
     let mut body = json!({
         "model": model,
-        "input": items,
+        "input": null,
         "store": false,
         "reasoning": {"effort": options.effort.as_str()},
         "stream": true,
         "parallel_tool_calls": false,
-        "tools": tools,
+        "tools": null,
         "tool_choice": choice
     });
+    // 直接移入历史，避免 json! 递归复制每个消息对象。
+    body["input"] = serde_json::Value::Array(items);
+    body["tools"] = serde_json::Value::Array(tools);
     if let Some(key) = options.prompt_cache_key {
         crate::request::validate_name(key)?;
         body["prompt_cache_key"] = json!(key);

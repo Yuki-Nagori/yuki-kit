@@ -1,5 +1,5 @@
 # rustup 锁定日常编译器与质量组件；MSRV 另见 Cargo.toml。
-# 升级决策及验证见任务 001。
+# 升级时同步核对 ai-docs/standards/rust.md 和三平台验证结果。
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

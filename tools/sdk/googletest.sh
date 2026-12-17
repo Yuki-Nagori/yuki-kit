@@ -44,7 +44,7 @@ cmake -DPKG_ROOT="$prefix" -DPKG_NAME=googletest -DPKG_VERSION="$version" \
 asset="googletest-$version-$triple"
 test "$(wc -c < "$work/$asset.sha256")" -eq 65
 test "$(cmake -E sha256sum "$work/$asset.tar.gz" | cut -d' ' -f1)" = "$(cat "$work/$asset.sha256")"
-# Move the install tree out of the way so absolute references cannot mask a broken archive.
+# 移开安装目录，确保自检只依赖解压后的归档。
 mv "$prefix" "$work/original"
 mkdir "$work/extracted"
 tar -xzf "$work/$asset.tar.gz" -C "$work/extracted"

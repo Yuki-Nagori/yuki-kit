@@ -1,2 +1,5 @@
-/target/
+.brooks-lint-history.json
+.toolchain/
+target/
+.DS_Store
 /sdk-build/

@@ -87,7 +87,10 @@ fn directory_matches_files(target: &Path, files: &BTreeMap<String, Vec<u8>>) -> 
         let Some(expected) = name.to_str().and_then(|name| files.get(name)) else {
             return false;
         };
-        if !crate::file_matches(&entry.path(), expected) {
+        let path = entry.path();
+        if crate::regular_file_len(&path) != Some(expected.len())
+            || !crate::contents_match(&path, expected)
+        {
             return false;
         }
         existing_count += 1;

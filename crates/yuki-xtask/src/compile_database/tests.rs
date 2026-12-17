@@ -341,7 +341,7 @@ fn unchanged_keeps_identity_and_changed_replaces_whole_database() -> crate::Resu
     set_time(&path)?;
     write(&path, &commands)?;
     assert_eq!(fs::metadata(&path)?.modified()?, marker);
-    // Updating the alias must still affect the published file.
+    // 修改硬链接的时间应同步反映在发布路径上，避免仅凭时间相同误判文件身份。
     fs::File::options()
         .write(true)
         .open(&original)?

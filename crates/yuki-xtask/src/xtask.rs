@@ -44,16 +44,18 @@ use yuki_platform::process::forwarded_exit_code;
 /// `yuki-xtask` 统一结果类型。
 pub type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-/// 调用方负责互斥写入。读取失败时走正常发布路径，旧文件再大也只需一个比较缓冲区。
-fn file_matches(path: &std::path::Path, expected: &[u8]) -> bool {
-    use std::io::Read;
-
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.len() == expected.len() as u64)
-    {
-        return false;
+/// 只比较普通文件，不沿已有符号链接读取外部内容。
+fn regular_file_len(path: &std::path::Path) -> Option<usize> {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() {
+        return None;
     }
+    usize::try_from(meta.len()).ok()
+}
+
+/// 调用方负责互斥写入，并已检查文件类型与长度。读取错误走正常发布路径。
+fn contents_match(path: &std::path::Path, expected: &[u8]) -> bool {
+    use std::io::Read;
     let Ok(mut file) = std::fs::File::open(path) else {
         return false;
     };

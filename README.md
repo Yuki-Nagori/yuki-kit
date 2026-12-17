@@ -1,6 +1,27 @@
 # yuki-kit
 
-四个 Rust 库可独立选用。[GoogleTest + GoogleMock SDK](tools/sdk/releases/googletest-1.18.0.md) 独立打包，使用 C++ 测试框架无需安装 Rust。来源及许可证见 [NOTICE](NOTICE)。
+面向多个产品的 Rust 基础库工作区，采用 Apache-2.0。
+
+| Crate | 职责 |
+| --- | --- |
+| [`yuki-agent-core`](ai-docs/architecture/yuki-agent-core.md) | 离线对话、工具串行调度与预算 |
+| [`yuki-agent-providers`](ai-docs/architecture/agent-providers.md) | OpenAI 与 DeepSeek 协议编解码 |
+| [`yuki-platform`](ai-docs/architecture/yuki-platform.md) | 宿主、文件、进程及可选系统能力 |
+| [`yuki-xtask`](ai-docs/architecture/yuki-xtask.md) | Cargo 元数据、依赖分层、增量验证和开发工具 |
+| [`xtask`](ai-docs/architecture/xtask.md) | 本仓库质量检查和 Git hooks 入口 |
+
+```sh
+cargo hooks install
+cargo test-plan
+cargo verify-changed
+cargo quality
+```
+
+`cargo verify-changed` 检查本地变更涉及的 Rust 包和消费者。`cargo quality` 执行工作区格式、分层、Clippy、测试及 hooks 编译检查。默认工作区验证用锁定的 Rust 工具链和 Cargo 依赖。
+
+[协作指南](AGENTS.md) · [架构](ai-docs/architecture/README.md) · [性能基准](ai-docs/benchmark/README.md) · [任务进度](ai-docs/task-index.md)
+
+四个 Rust 库可独立选用。[GoogleTest + GoogleMock SDK](tools/sdk/releases/googletest-1.18.0.md) 独立打包，使用 C++ 测试框架无需安装 Rust。
 
 ## 先选 crate
 
@@ -41,6 +62,10 @@ yuki-platform = { git = "https://github.com/Yuki-Nagori/yuki-kit", rev = "REV", 
 
 providers 开启任一协议后提供 `Tool`、`exchange_bytes`，并引入 core、serde 和 serde_json。设置 `default-features = false` 且不选协议时仅保留模型目录和公共类型，零依赖。模型目录包含所有已知模型，不能用于判断编译了哪个协议。Cargo 会合并依赖图中同一包的 feature，使用 `cargo tree -e features -i yuki-platform` 核对实际来源。
 
-## 开发与验证
+## 验证记录
 
-Rust 1.100.1。运行 `cargo quality` 检查格式、Clippy、默认测试以及 platform 和 xtask 的独立全功能测试。`bash .cargo/check-features.sh` 验证单独开关。`cargo doc --locked --workspace --all-features --no-deps` 生成 API 文档。详见[契约与性能记录](docs/validation.md)。
+使用 `bash .cargo/check-features.sh` 检查单独开关与宿主组合。完整命令见[CI 与质量入口](ai-docs/standards/ci.md)。[首轮验证](ai-docs/benchmark/initial.md)和[性能基准](ai-docs/benchmark/README.md)分别记录运行环境和适用范围。
+
+## 致谢
+
+yuki-kit 的 Agent 会话管理、上下文压缩和提示缓存设计参考了 [OpenAI Codex](https://github.com/openai/codex)。感谢 Codex 的维护者和贡献者公开实现与测试，让我们能学习这些设计在实际对话中的取舍。
