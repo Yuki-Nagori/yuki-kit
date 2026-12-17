@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       native-assets:
-        description: Validate the pinned LLVM and Qt distributions
+        description: Run only the real LLVM and Qt checks
         type: boolean
         default: false
 
@@ -31,8 +31,8 @@ jobs:
       full-quality: true
 
   native-assets:
-    if: github.event_name == 'workflow_dispatch' && inputs.native-assets
-    name: Native assets
+    if: github.event_name == 'schedule' || inputs.native-assets
+    name: LLVM and Qt integration
     strategy:
       fail-fast: false
       matrix:
@@ -64,8 +64,10 @@ jobs:
           fi
           time llvm="$("${assets[@]}" llvm "${args[@]}")"
           time qt="$("${assets[@]}" qt)"
-          time llvm_cached="$("${assets[@]}" llvm)"
-          time qt_cached="$("${assets[@]}" qt)"
+          # 暖命中不得调用解包器，避免重装到同一路径也通过。
+          unused="$PWD/must-not-extract"
+          time llvm_cached="$("${assets[@]}" llvm --extractor "$unused")"
+          time qt_cached="$("${assets[@]}" qt --extractor "$unused")"
           test "$llvm" = "$llvm_cached"
           test "$qt" = "$qt_cached"
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -90,12 +92,20 @@ jobs:
           cat > native-smoke/llvm.cpp <<'CPP'
           int main() { return 0; }
           CPP
+          cat > native-smoke/Screen.qml <<'QML'
+          import QtQml
+          QtObject { property int value: 1 }
+          QML
           cat > native-smoke/CMakeLists.txt <<'CMAKE'
           cmake_minimum_required(VERSION 3.24)
           project(native_smoke LANGUAGES CXX)
           set(CMAKE_CXX_STANDARD 20)
           find_package(Qt6 ${QT_VERSION} EXACT REQUIRED COMPONENTS Core Qml Quick Svg StateMachine)
-          add_executable(qt-smoke main.cpp)
+          qt_standard_project_setup(REQUIRES 6.5)
+          qt_add_executable(qt-smoke main.cpp)
+          qt_add_qml_module(qt-smoke URI Smoke QML_FILES Screen.qml)
+          enable_testing()
+          add_test(NAME qt-smoke COMMAND qt-smoke)
           target_link_libraries(qt-smoke PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Svg Qt6::StateMachine)
           CMAKE
           args=()
@@ -116,3 +126,22 @@ jobs:
           fi
           time cmake -S native-smoke -B native-smoke/build "-DCMAKE_PREFIX_PATH=$qt_prefix" "-DQT_VERSION=$QT_VERSION" "${args[@]}"
           time cmake --build native-smoke/build --config Release
+
+      - name: Check formatting, static analysis and CTest through yuki-xtask
+        shell: bash
+        run: |
+          export PATH="$QT_ROOT/bin:$LLVM_ROOT/bin:$PATH"
+          export YUKI_TEST_NATIVE_BUILD="$PWD/native-smoke/build"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            LLVM_ROOT="$(cygpath -m "$LLVM_ROOT")"
+            QT_ROOT="$(cygpath -m "$QT_ROOT")"
+            YUKI_TEST_NATIVE_BUILD="$(cygpath -m "$YUKI_TEST_NATIVE_BUILD")"
+          fi
+          cargo test --locked -p yuki-xtask --features cpp-tools,qt-tools --test tool_integration -- --ignored --exact real_cpp_and_qt
+
+      - name: Verify clang-tidy cache invalidation with the pinned Clang
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export YUKI_TEST_CLANGXX="$LLVM_ROOT/bin/clang++"
+          cargo test --locked -p yuki-xtask --features tidy-cache --lib -- --ignored --exact tidy_cache::tests::real_clang_tracks_headers_and_rejects_clock_macros

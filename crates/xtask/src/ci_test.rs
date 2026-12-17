@@ -27,12 +27,10 @@ pub(super) fn run(project: &Project, base: Option<&str>) -> Result {
         println!("变更路径为空，回退到完整测试。");
         return run_full(project);
     }
-
-    // 包归属和消费者闭包必须使用同一次解析得到的锁定依赖图。
-    let resolved = metadata::load_resolved_locked(project)?;
-    let workspace = metadata::parse_workspace_metadata(&resolved)?;
-    let plan =
-        test_scope::plan_for_paths_with_resolved(&changed, &workspace, project.root(), &resolved)?;
+    let Some(plan) = crate::CI_POLICY.plan(project, &changed, false)? else {
+        println!("仅检测到 SDK 工作流管理的变更，跳过 Rust 测试。");
+        return Ok(());
+    };
     let Some(packages) = selected_packages(&plan) else {
         println!("变更计划为空或包含公共 / 未知构建输入，回退到完整测试。");
         return run_full(project);

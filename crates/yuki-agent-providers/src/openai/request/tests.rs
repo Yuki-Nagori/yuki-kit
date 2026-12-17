@@ -1,7 +1,6 @@
 use super::*;
 use crate::{Effort, MAX_ARGUMENTS, MAX_ID};
 use serde_json::Value;
-use yuki_agent_core::Limits;
 use yuki_agent_core::{Call, Key, ResponseId};
 
 fn tool() -> Tool<'static> {
@@ -109,7 +108,7 @@ fn rejects_ambiguous_round_unknown_schema_and_invalid_names() {
 
 #[test]
 fn rejects_oversized_fields_before_encoding() {
-    let limits = Limits::default();
+    let limits = crate::request::budgets();
     let input = "温".repeat(limits.input / 3 + 1);
     assert!(matches!(
         encode("m", &input, Some(tool()), None, Options::default()),

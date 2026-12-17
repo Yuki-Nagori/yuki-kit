@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -21,36 +22,188 @@ pub struct MiriSpec<'a> {
     pub bin_targets: &'a [(&'a str, &'a str)],
 }
 
-/// 按 `deny.toml` 执行 `cargo-deny` 依赖审计（RustSec 公告、许可证与来源）。
+/// 选择 Miri 测试夹具尺寸。两种模式执行相同的测试目标，不跳过用例。
+/// 消费仓在 `cfg(all(test, miri))` 下用 `option_env!("YUKI_MIRI_SMALL")` 选择等价小夹具。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MiriMode {
+    /// 仅为 Miri 子进程设置 `YUKI_MIRI_SMALL=1`。
+    Quick,
+    /// 移除继承的尺寸开关，使用真实尺寸。
+    Full,
+}
+
+/// 选择 Miri 工具链与产物的存储位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MiriHome {
+    /// 复用现有 Rust 工具链，使用仓库的 Miri 产物目录。
+    Shared,
+    /// 将 nightly、sysroot 和测试产物隔离在仓库目录中。
+    Isolated,
+}
+
+impl MiriHome {
+    fn rustup_command(self, project: &Project) -> std::process::Command {
+        let mut cmd = project.command("rustup");
+        cmd.env_remove("RUSTUP_TOOLCHAIN");
+        if self == Self::Isolated {
+            cmd.env("RUSTUP_HOME", project.cache().join("miri/rustup"));
+        }
+        cmd
+    }
+
+    /// 安装缺失的 nightly、Miri 和 rust-src 组件，不构建 sysroot。
+    ///
+    /// # Errors
+    /// 获取安装锁或安装组件失败时返回错误。
+    pub fn prepare(self, project: &Project) -> Result {
+        let _lock = install_lock(project, "rustup-components")?;
+        ensure_components(
+            || self.rustup_command(project),
+            NIGHTLY,
+            &["miri", "rust-src"],
+        )?;
+        if self == Self::Isolated {
+            // 恢复的组件清单可能完整但缺少源码或可执行文件。拒绝发布残缺的工具链。
+            let output = command::output(
+                self.rustup_command(project)
+                    .args(["run", NIGHTLY, "rustc", "--print", "sysroot"]),
+            )?;
+            let source = Path::new(String::from_utf8(output.stdout)?.trim_end())
+                .join("lib/rustlib/src/rust/library/core/src/lib.rs");
+            if !source.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+                return Err(format!(
+                    "隔离工具链缺少 rust-src，请重新准备隔离缓存：{}",
+                    source.display()
+                )
+                .into());
+            }
+            command::output(self.command(project, MiriMode::Full).arg("--version"))?;
+        }
+        Ok(())
+    }
+
+    /// 构造使用对应工具链、sysroot 和目标目录的 Miri 命令。
+    pub fn command(self, project: &Project, mode: MiriMode) -> std::process::Command {
+        let mut cmd = project.command(if self == Self::Isolated {
+            "rustup"
+        } else {
+            "cargo"
+        });
+        if self == Self::Isolated {
+            cmd.args(["run", NIGHTLY, "cargo"]);
+        }
+        let (target, sysroot) = match self {
+            Self::Shared => (
+                project.root().join("target/miri"),
+                project.cache().join("miri-sysroot").join(NIGHTLY),
+            ),
+            Self::Isolated => {
+                cmd.env("RUSTUP_HOME", project.cache().join("miri/rustup"));
+                (
+                    project.root().join("target/miri-isolated"),
+                    project.cache().join("miri/sysroot").join(NIGHTLY),
+                )
+            }
+        };
+        cmd.env("RUSTUP_TOOLCHAIN", NIGHTLY)
+            .arg("miri")
+            .env("CARGO_TARGET_DIR", target)
+            .env("MIRI_SYSROOT", sysroot)
+            .env_remove("MIRIFLAGS")
+            .env_remove("MIRI")
+            .env_remove("MIRI_LIB_SRC")
+            .env_remove("MIRI_NO_STD");
+        match mode {
+            MiriMode::Quick => {
+                cmd.env("YUKI_MIRI_SMALL", "1");
+            }
+            MiriMode::Full => {
+                cmd.env_remove("YUKI_MIRI_SMALL");
+            }
+        }
+        cmd
+    }
+
+    /// 准备组件和 sysroot，运行指定的库与二进制测试。
+    ///
+    /// # Errors
+    /// 组件安装、sysroot 构建或测试失败时返回错误。
+    pub fn run(self, project: &Project, mode: MiriMode, spec: &MiriSpec<'_>) -> Result {
+        self.prepare(project)?;
+        {
+            let _lock = install_lock(
+                project,
+                match self {
+                    Self::Shared => "miri-sysroot",
+                    Self::Isolated => "miri-isolated-sysroot",
+                },
+            )?;
+            command::run(self.command(project, mode).arg("setup"))?;
+        }
+        if !spec.lib_packages.is_empty() {
+            let mut cmd = self.command(project, mode);
+            cmd.arg("test");
+            for package in spec.lib_packages {
+                cmd.args(["-p", package]);
+            }
+            cmd.args(["--lib", "--locked"]);
+            command::run(&mut cmd)?;
+        }
+        for &(package, bin) in spec.bin_targets {
+            let mut cmd = self.command(project, mode);
+            cmd.args(["test", "-p", package, "--bin", bin, "--locked"]);
+            command::run(&mut cmd)?;
+        }
+        Ok(())
+    }
+}
+
+impl MiriMode {
+    /// 使用共享工具链构造 Miri 命令。
+    pub fn command(self, project: &Project) -> std::process::Command {
+        MiriHome::Shared.command(project, self)
+    }
+
+    /// 使用共享工具链运行指定测试。
+    ///
+    /// # Errors
+    /// 组件安装、sysroot 构建或测试失败时返回错误。
+    pub fn run(self, project: &Project, spec: &MiriSpec<'_>) -> Result {
+        MiriHome::Shared.run(project, self, spec)
+    }
+}
+
+/// 按 `deny.toml` 执行 `cargo-deny` 依赖审计（RustSec 公告、禁用规则、许可证与来源）。
 ///
 /// # Errors
 /// 工具安装失败或存在审计违规时返回错误。
 pub fn dependency_audit(project: &Project, config_path: &str) -> Result {
-    let tool = CARGO_DENY.install(project)?;
-    command::run(project.command(tool).args([
+    let started = Instant::now();
+    let installation = CARGO_DENY.install_with_status(project);
+    match &installation {
+        Ok((_, true)) => eprintln!(
+            "cargo-deny 本地工具缓存命中，检查耗时：{:?}",
+            started.elapsed()
+        ),
+        Ok((_, false)) => eprintln!("cargo-deny 本地工具安装耗时：{:?}", started.elapsed()),
+        Err(_) => eprintln!("cargo-deny 安装失败，耗时：{:?}", started.elapsed()),
+    }
+    let (tool, _) = installation?;
+    let started = Instant::now();
+    let result = command::run(project.command(&tool).args([
         "--all-features",
         "--config",
         config_path,
         "check",
         "--hide-inclusion-graph",
-    ]))
+    ]));
+    eprintln!("cargo-deny 四项审计耗时：{:?}", started.elapsed());
+    result
 }
 
 /// 配置使用仓库独立目标目录和 sysroot 的锁定 Miri 命令。
 pub fn miri_command(project: &Project) -> std::process::Command {
-    let mut cmd = project.command("cargo");
-    cmd.env("RUSTUP_TOOLCHAIN", NIGHTLY)
-        .arg("miri")
-        .env("CARGO_TARGET_DIR", project.root().join("target/miri"))
-        .env(
-            "MIRI_SYSROOT",
-            project.cache().join("miri-sysroot").join(NIGHTLY),
-        )
-        .env_remove("MIRIFLAGS")
-        .env_remove("MIRI")
-        .env_remove("MIRI_LIB_SRC")
-        .env_remove("MIRI_NO_STD");
-    cmd
+    MiriMode::Full.command(project)
 }
 
 /// 使用锁定的 nightly 工具链在独立 sysroot 上运行 Miri 单元测试。
@@ -58,28 +211,7 @@ pub fn miri_command(project: &Project) -> std::process::Command {
 /// # Errors
 /// 工具链组件安装、sysroot 构建或任一 Miri 用例失败时返回错误。
 pub fn miri(project: &Project, spec: &MiriSpec<'_>) -> Result {
-    ensure_rustup_components(project, NIGHTLY, &["miri", "rust-src"])?;
-    {
-        let _lock = install_lock(project, "miri-sysroot")?;
-        command::run(miri_command(project).arg("setup"))?;
-    }
-
-    if !spec.lib_packages.is_empty() {
-        let mut lib_cmd = miri_command(project);
-        lib_cmd.arg("test");
-        for package in spec.lib_packages {
-            lib_cmd.args(["-p", package]);
-        }
-        lib_cmd.args(["--lib", "--locked"]);
-        command::run(&mut lib_cmd)?;
-    }
-
-    for &(package, bin) in spec.bin_targets {
-        let mut bin_cmd = miri_command(project);
-        bin_cmd.args(["test", "-p", package, "--bin", bin, "--locked"]);
-        command::run(&mut bin_cmd)?;
-    }
-    Ok(())
+    MiriMode::Full.run(project, spec)
 }
 
 /// 使用锁定的 nightly 工具链与 AddressSanitizer（`-Zsanitizer=address -Zbuild-std`）运行指定包测试。
@@ -128,8 +260,7 @@ pub fn sanitize(project: &Project, packages: &[&str], locked: bool) -> Result {
 pub fn coverage(project: &Project, baseline_pct: f64) -> Result {
     let _lock = install_lock(project, "coverage")?;
     let toolchain = active_toolchain(project)?;
-    ensure_rustup_components(project, &toolchain, &["llvm-tools"])?;
-    let tool = LLVM_COV.install(project)?;
+    let tool = prepare_coverage(project)?;
 
     let out_dir = project.root().join("target/rust-coverage");
     fs::create_dir_all(&out_dir)?;
@@ -157,6 +288,17 @@ pub fn coverage(project: &Project, baseline_pct: f64) -> Result {
     fs::write(&summary_path, &summary)?;
     print!("{summary}");
     Ok(())
+}
+
+/// 安装覆盖率所需组件和工具，返回 cargo-llvm-cov 可执行文件路径。
+///
+/// # Errors
+/// 工具链查询或安装失败时返回错误。
+pub fn prepare_coverage(project: &Project) -> Result<PathBuf> {
+    let _lock = install_lock(project, "coverage-prepare")?;
+    let toolchain = active_toolchain(project)?;
+    ensure_rustup_components(project, &toolchain, &["llvm-tools"])?;
+    LLVM_COV.install(project)
 }
 
 fn retain_coverage_targets(
@@ -203,35 +345,43 @@ fn active_toolchain(project: &Project) -> Result<String> {
 }
 
 fn ensure_rustup_components(project: &Project, toolchain: &str, components: &[&str]) -> Result {
-    let installed = command::output(
-        project
-            .command("rustup")
-            .env_remove("RUSTUP_TOOLCHAIN")
-            .args(["component", "list", "--installed", "--toolchain", toolchain]),
-    );
-    if let Ok(output) = installed {
-        let installed = String::from_utf8(output.stdout)?;
-        let missing: Vec<_> = components
-            .iter()
-            .copied()
-            .filter(|component| {
-                !installed.lines().any(|line| {
-                    let installed = line.trim().trim_end_matches(" (installed)");
-                    installed == *component || installed.starts_with(&format!("{component}-"))
-                })
-            })
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        return install_rustup_components(project, toolchain, &missing);
-    }
-    install_rustup_components(project, toolchain, components)
+    let _lock = install_lock(project, "rustup-components")?;
+    ensure_components(
+        || {
+            let mut cmd = project.command("rustup");
+            cmd.env_remove("RUSTUP_TOOLCHAIN");
+            cmd
+        },
+        toolchain,
+        components,
+    )
 }
 
-fn install_rustup_components(project: &Project, toolchain: &str, components: &[&str]) -> Result {
-    let mut cmd = project.command("rustup");
-    cmd.env_remove("RUSTUP_TOOLCHAIN").args([
+fn ensure_components(
+    make_command: impl Fn() -> std::process::Command,
+    toolchain: &str,
+    components: &[&str],
+) -> Result {
+    let installed = command::output(make_command().args([
+        "component",
+        "list",
+        "--installed",
+        "--toolchain",
+        toolchain,
+    ]));
+    if let Ok(output) = installed {
+        let installed = String::from_utf8(output.stdout)?;
+        if components.iter().all(|component| {
+            installed.lines().any(|line| {
+                let installed = line.trim().trim_end_matches(" (installed)");
+                installed == *component || installed.starts_with(&format!("{component}-"))
+            })
+        }) {
+            return Ok(());
+        }
+    }
+    let mut cmd = make_command();
+    cmd.args([
         "toolchain",
         "install",
         toolchain,

@@ -1,5 +1,5 @@
 # PR 与主分支推送门禁：格式、分层依赖检查、Clippy、Git hooks、依赖审计、Linux 测试与 Miri。
-# 纯 Markdown 与根目录 LICENSE 变更直接跳过。
+# 文档、根目录 LICENSE 与独立 SDK 路径不触发 Rust 检查。
 name: CI
 
 on:
@@ -14,10 +14,14 @@ on:
     paths-ignore:
       - "**/*.md"
       - "LICENSE"
+      - "tools/sdk/**"
+      - ".github/workflows/sdk-googletest.yml"
   pull_request:
     paths-ignore:
       - "**/*.md"
       - "LICENSE"
+      - "tools/sdk/**"
+      - ".github/workflows/sdk-googletest.yml"
 
 permissions:
   contents: read
@@ -36,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      rust: ${{ steps.plan.outputs.rust }}
       packages: ${{ steps.plan.outputs.packages }}
       packages_l1: ${{ steps.plan.outputs.packages_l1 }}
       packages_l2: ${{ steps.plan.outputs.packages_l2 }}
@@ -59,6 +64,8 @@ jobs:
           fi
 
   check:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -78,30 +85,43 @@ jobs:
         uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-check
-      - run: cargo format --check
-      - run: cargo lint layering --check
-      - run: cargo hooks check
+      - name: 准备锁定的宿主依赖
+        if: steps.rust.outputs.download-cache-hit != 'true'
+        shell: bash
+        run: |
+          host="$(rustc -vV | awk '/^host: / { print $2 }' | tr -d '\r')"
+          cargo fetch --locked --target "${host:?}"
+      - if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          mode: save
+          save-downloads: "true"
+          downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
       - id: deny
         if: runner.os == 'Linux'
         uses: ./.github/actions/cargo-tool-cache
         with:
           tool: cargo-deny
-      - if: runner.os == 'Linux'
-        run: cargo dependency-audit
+      - name: 准备审计工具（远端命中 ${{ steps.deny.outputs.cache-hit == 'true' }}）
+        if: runner.os == 'Linux'
+        run: cargo provision --quality
       - if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/cargo-tool-cache
         with:
           tool: cargo-deny
           mode: save
           cache-hit: ${{ steps.deny.outputs.cache-hit }}
+      - run: cargo format --check
+      - run: cargo lint layering --check
+      - run: cargo hooks check
+      - if: runner.os == 'Linux'
+        run: cargo dependency-audit
       - if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-check
           mode: save
           cache-hit: ${{ steps.cache.outputs.cache-hit }}
-          save-downloads: "true"
-          downloads-hit: ${{ steps.rust.outputs.download-cache-hit }}
 
   clippy:
     needs: scope
@@ -186,7 +206,24 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/project-toolchain
-      - run: cargo ub-check
+      - id: nightly
+        run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
+      - id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.nightly.outputs.key }}
+          path: ${{ steps.nightly.outputs.path }}
+      - run: cargo provision --miri
+      - if: >-
+          steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' &&
+          contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.nightly.outputs.key }}
+          path: ${{ steps.nightly.outputs.path }}
+      - name: Miri
+        run: cargo ub-check --isolated ${{ github.event_name == 'pull_request' && !inputs.full-quality && '--quick' || '' }}
 
   credentials:
     needs: scope

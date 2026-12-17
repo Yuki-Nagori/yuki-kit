@@ -32,7 +32,8 @@ cargo coverage                  # 生成全 workspace 覆盖率报告
 
 ## CI 与动态检查
 
-- [CI](ci.md) 在 Linux 上运行 PR 选测与 `main` 全量测试。默认测试覆盖单元和文档用例，选中的 `yuki-platform`、`yuki-xtask`、`xtask` 还分别运行全 feature 测试。[每周诊断](../../.github/workflows/weekly.yml)定时运行或按默认选项手动触发时，在 Linux、Windows、macOS 上执行全量质量检查与逐包矩阵。手动启用 `native-assets` 时只验收三平台的 LLVM 和 Qt 制品。
+- [CI](ci.md) 在 Linux 上运行 PR 选测与 `main` 全量测试。默认测试覆盖单元和文档用例，选中的 `yuki-platform`、`yuki-xtask`、`xtask` 还分别运行全 feature 测试。[每周诊断](../../.github/workflows/weekly.yml)定时运行或按默认选项手动触发时，在 Linux、Windows、macOS 上执行全量质量检查与逐包矩阵。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 使用替身命令和本地夹具。
 - `cargo ub-check` 使用 `yuki-xtask` 配置的固定 nightly。[CLI](../../crates/xtask/src/main.rs) 的 `MIRI_SPEC` 选择 `yuki-agent-core`、`yuki-agent-providers` 和 `yuki-xtask` 的库测试。随后 `run_miri` 启用 `crash-reporting`，运行 `yuki-platform` 的库测试和 `crash_handler` 集成测试。FFI 与操作系统行为仍需在目标平台验证。
+- 本地用 `cargo ub-check --isolated --quick` 复现 PR。可用 `cargo provision --miri` 单独准备隔离工具链。仅协议库的 Miri 单元测试缩小文本、参数、帧、回执与上下文边界，保留相同的编码、解码与拒绝断言。普通测试和默认的 `cargo ub-check` 使用真实尺寸。
 - `cargo coverage` 在 `target/rust-coverage/` 写入报告，覆盖全 workspace、全 feature，并按 crate 汇总行覆盖率；摘要按包归属统计，排除独立测试文件和非生产 target 入口，保留内联测试。零行单列，缺失或矛盾的计数会使汇总失败。当前 85% 数值是报告对照基线。覆盖率不能替代行为断言。
 - Miri 和覆盖率使用独立构建目录或工具链设置。记录验证结果时注明命令、平台、工具链、退出状态及未覆盖的目标平台行为。

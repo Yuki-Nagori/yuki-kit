@@ -1,4 +1,4 @@
-//! 原生构建目录的互斥写入与并发上限。
+//! 原生构建目录的互斥写入、并发上限与可选 CTest 命令。
 
 use std::fs::{self, File};
 use std::io;
@@ -42,9 +42,36 @@ pub fn bounded_jobs(available: usize, maximum: usize, requested: Option<&str>) -
         .max(1)
 }
 
+#[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
+/// 构造运行 CTest 的命令。
+pub fn ctest(tool: &Path, build: &Path) -> std::process::Command {
+    let mut process = std::process::Command::new(tool);
+    process
+        .arg("--test-dir")
+        .arg(build)
+        .args(["--no-tests=error", "--output-on-failure"]);
+    process
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
+    fn ctest_rejects_empty_selection() {
+        let tool = Path::new("test tool");
+        let build = Path::new("build path");
+        assert_eq!(
+            ctest(tool, build).get_args().collect::<Vec<_>>(),
+            [
+                "--test-dir",
+                "build path",
+                "--no-tests=error",
+                "--output-on-failure"
+            ]
+        );
+    }
 
     #[test]
     fn limits_concurrent_jobs() {

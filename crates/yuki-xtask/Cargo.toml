@@ -15,9 +15,17 @@ path = "src/xtask.rs"
 name = "diagnostics"
 harness = false
 
+[[test]]
+name = "tool_mocks"
+harness = false
+required-features = ["cpp-tools", "qt-tools"]
+
 [features]
 default = []
 native-test-scope = []
+compiler-cache = ["dep:sha2"]
+cpp-tools = []
+qt-tools = []
 download = ["dep:sha2"]
 llvm = ["download"]
 tidy-cache = ["download", "dep:shlex"]

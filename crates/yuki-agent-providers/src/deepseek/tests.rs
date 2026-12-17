@@ -214,7 +214,7 @@ fn followup_counts_the_receipt_against_the_history_budget() -> Result<(), Error>
         panic!()
     };
     let key = call.key.clone();
-    let limits = Limits::default();
+    let limits = request::budgets();
     turn.receipt(&key, &"r".repeat(limits.receipt), true, now);
     let Some(Action::Sample { input, history, .. }) = turn.poll(now) else {
         panic!()

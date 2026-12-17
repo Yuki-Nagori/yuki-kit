@@ -42,7 +42,7 @@ pub(super) fn validate(
     pair: Option<&Pair>,
 ) -> Result<Option<Value>, Error> {
     validate_input(model, input)?;
-    let limits = Limits::default();
+    let limits = budgets();
     match (tool, pair) {
         (Some(tool), None) => {
             validate_name(tool.name)?;
@@ -118,6 +118,13 @@ pub fn exchange_bytes((user, answer): &(String, String)) -> usize {
     serde_json::to_writer(&mut count, answer).map_or(usize::MAX, |()| count.0)
 }
 
+pub(super) fn budgets() -> Limits {
+    let mut limits = Limits::default();
+    limits.context = crate::protocol_limit(limits.context, 4096);
+    limits.receipt = crate::protocol_limit(limits.receipt, 1024);
+    limits
+}
+
 /// 对话只追加完整问答，不插入轮次号、时间或变化的前言。旧回答作为引用数据，
 /// 避免重放工具授权或构造缺少原始推理项的 assistant 消息。
 pub(super) fn messages(
@@ -125,7 +132,7 @@ pub(super) fn messages(
     history: &[(String, String)],
     pair: Option<&Pair>,
 ) -> Result<Vec<Value>, Error> {
-    let mut remaining = Limits::default()
+    let mut remaining = budgets()
         .context
         .checked_sub(input.len())
         .ok_or(Error::Limit)?;
@@ -187,14 +194,14 @@ mod tests {
     fn encoded_history_exactly_fills_the_budget() -> Result<(), Error> {
         let input = "现在";
         let mut pairs = vec![("问题".to_owned(), "\u{0}\t\n\\\"🌱".to_owned())];
-        let extra = Limits::default().context - input.len() - exchange_bytes(&pairs[0]);
+        let extra = budgets().context - input.len() - exchange_bytes(&pairs[0]);
         pairs[0].1.push_str(&"x".repeat(extra));
         let wire = messages(input, &pairs, None)?;
         let actual: usize = wire
             .iter()
             .map(|m| m["content"].as_str().map_or(0, str::len))
             .sum();
-        assert_eq!(actual, Limits::default().context);
+        assert_eq!(actual, budgets().context);
         pairs[0].1.push('x');
         assert_eq!(messages(input, &pairs, None), Err(Error::Limit));
         Ok(())
@@ -211,7 +218,10 @@ mod tests {
                 Err(Error::Protocol)
             );
         }
-        for reply in ["x".repeat(Limits::default().context), "\0".repeat(24000)] {
+        for reply in [
+            "x".repeat(budgets().context),
+            "\0".repeat(crate::protocol_limit(24000, 700)),
+        ] {
             assert_eq!(
                 messages("now", &[("q".into(), reply)], None),
                 Err(Error::Limit)

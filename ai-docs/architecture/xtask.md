@@ -7,12 +7,13 @@
 | 入口 | 本仓库的选择 |
 | --- | --- |
 | `cargo test-plan` | 显示工作树或 `--base <ref>` 对应的包、消费者和 hooks 范围。 |
-| `cargo test-plan --ci` | 从标准输入读取逐行路径，或用 `--base <ref>` 读取 Git 差异。可用 `--force-full` 强制全量。标准输出可直接追加到 GITHUB_OUTPUT。 |
+| `cargo test-plan --ci` | 从标准输入读取逐行路径，或用 `--base <ref>` 读取 Git 差异。可用 `--force-full` 强制全量。通过 [CiPolicy](yuki-xtask.md#消费仓-ci-选测与-miri) 输出包矩阵与 rust、miri 门禁，可直接追加到 GITHUB_OUTPUT。 |
 | `cargo lint clippy --package <pkg> --check`、`cargo test-rust <包名...>` | 按包执行锁定检查，`yuki-platform`、`yuki-xtask` 和 `xtask` 另测全 feature。测试前检查 benches，`test-rust --workspace` 选择全部。 |
 | `cargo verify-changed` | 文档变更跳过 Rust 检查。代码变更按计划检查格式、分层、Clippy、全 feature 测试和相关 hooks。 |
-| [`cargo ci-test`](../../crates/xtask/src/ci_test.rs) | 默认全量测试。指定 `--base <ref>` 按包及其消费者选测，空计划或无法分类时全量执行。[CI 策略](../standards/ci.md) |
+| [`cargo ci-test`](../../crates/xtask/src/ci_test.rs) | 默认全量测试。指定 `--base <ref>` 按包及其消费者选测，仅 SDK 输入跳过，空差异或无法分类时全量执行。[CI 策略](../standards/ci.md) |
 | `cargo quality` | 检查完整工作区，额外运行 `yuki-platform`、`yuki-xtask`、`xtask` 的全 feature 测试并构建 hooks。 |
-| `cargo ub-check` | 使用固定 nightly 运行 Miri，覆盖 Agent、工具和平台库。[测试范围](../standards/testing.md#ci-与动态检查) |
+| `cargo provision [--quality] [--coverage] [--miri]` | 分别准备 cargo-deny、覆盖率工具和隔离 nightly。可以组合，空选择不做操作。单项追加 `--cache-info` 只输出 key 和仓库相对路径 path。 |
+| `cargo ub-check [--quick] [--isolated]` | 使用固定 nightly 运行 Miri，覆盖 Agent、工具和平台库。[测试范围](../standards/testing.md#ci-与动态检查) |
 | `cargo coverage`、`cargo dependency-audit` | 分别选择覆盖率报告基线和本仓库的 [deny.toml](../../deny.toml)。 |
 
 CLI 的 `LAYERING_POLICY` 登记[工作区成员](README.md)及允许的依赖边。新增成员时同步[分层规范](../standards/layering.md)与 CLI。命令参数错误和检查失败都以非零状态退出，顺序执行的检查在失败处停止。
@@ -23,6 +24,8 @@ CLI 的 `LAYERING_POLICY` 登记[工作区成员](README.md)及允许的依赖�
 
 ## 可选制品
 
+使用 `cargo run --locked -p xtask --features llvm,qt -- provision --llvm --qt` 可逐组准备两种制品，按需删减 feature 和对应参数。详见[消费仓接入](yuki-xtask.md#按需准备与编译缓存)。
+
 在 kit 根目录显式安装当前宿主的固定制品。命令成功后输出安装根，缓存键由版本、宿主和归档清单组成。库消费者可直接使用 `assets::llvm::install` 或 `assets::qt::install`。
 
 ```sh
@@ -30,6 +33,6 @@ cargo run --locked -p xtask --features llvm -- assets llvm
 cargo run --locked -p xtask --features qt -- assets qt
 ```
 
-[每周诊断](../../.github/workflows/weekly.yml)定时运行三平台全量质量检查。只有手动启用 `native-assets` 时，工作流才执行原生制品验收，并通过 `cargo run --locked -q -p xtask --features "llvm,qt" -- assets qt --version` 获取 CMake 精确匹配所需的 Qt 版本。该查询只输出版本，不下载或安装制品。
+[每周诊断](../../.github/workflows/weekly.yml)定时运行三平台全量质量检查。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 使用替身命令和本地夹具。
 
 LLVM tar.xz 默认用 `tar`，Windows NSIS 归档需要 7-Zip 提取载荷。Qt 归档默认用 `cmake -E tar`。用 `--extractor <路径>` 显式指定同类解包器。

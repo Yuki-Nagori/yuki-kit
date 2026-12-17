@@ -40,6 +40,27 @@ pub fn archives(target: Target) -> &'static [Archive<'static>] {
     }
 }
 
+/// 返回宿主平台制品清单的缓存身份。
+///
+/// # Errors
+/// 宿主平台不受支持时返回错误。
+pub fn cache_identity() -> Result<String> {
+    let target = Target::host()?;
+    Ok(super::profile_identity(VERSION, target, archives(target)))
+}
+
+/// 检查宿主平台安装标记和必需文件，不下载制品。
+///
+/// # Errors
+/// 宿主平台不受支持或读取标记失败时返回错误。
+pub fn cached(project: &Project) -> Result<bool> {
+    let target = Target::host()?;
+    let identity = cache_identity()?;
+    super::cached_profile(project, "llvm", &identity, |root| {
+        find_llvm_root(root, target).is_some()
+    })
+}
+
 /// 安装并返回 LLVM 工具链根目录。
 ///
 /// Windows 的 NSIS 文件仅由 7-Zip 作为归档读取，不会执行安装器。
@@ -83,9 +104,11 @@ fn find_llvm_root(staging: &Path, target: Target) -> Option<PathBuf> {
 
 fn valid_llvm_root(root: &Path, target: Target) -> bool {
     let bin = root.join("bin");
-    required_tools(target)
-        .iter()
-        .all(|name| bin.join(name).is_file())
+    required_tools(target).iter().all(|name| {
+        bin.join(name)
+            .metadata()
+            .is_ok_and(|m| crate::tools::executable_file(&m))
+    })
 }
 
 fn required_tools(target: Target) -> &'static [&'static str] {
@@ -113,11 +136,7 @@ fn required_tools(target: Target) -> &'static [&'static str] {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    use super::{ArchiveKind, Target, VERSION, archives, find_llvm_root, valid_llvm_root};
+    use super::{ArchiveKind, Target, VERSION, archives};
 
     #[test]
     fn presets_pin_all_three_official_assets() {
@@ -155,11 +174,19 @@ mod tests {
             assert!(archive.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
         }
     }
+}
+
+#[cfg(all(test, not(miri)))]
+mod fixtures {
+    use super::{Target, find_llvm_root, valid_llvm_root};
+    use crate::tools::Staging;
+    use std::fs;
+    use std::path::Path;
 
     #[test]
     fn root_selection_accepts_staging_root_or_one_direct_child()
     -> Result<(), Box<dyn std::error::Error>> {
-        let temp = TempDir::new("root-selection")?;
+        let temp = Staging::create(&std::env::temp_dir(), "root-selection")?;
         let direct = temp.path().join("direct");
         write_tools(&direct, Target::LinuxX64)?;
         assert_eq!(
@@ -182,7 +209,7 @@ mod tests {
     #[test]
     fn root_selection_rejects_invalid_or_ambiguous_tool_trees()
     -> Result<(), Box<dyn std::error::Error>> {
-        let temp = TempDir::new("root-validation")?;
+        let temp = Staging::create(&std::env::temp_dir(), "root-validation")?;
         let invalid = temp.path().join("invalid");
         fs::create_dir_all(invalid.join("bin"))?;
         assert!(!valid_llvm_root(&invalid, Target::LinuxX64));
@@ -194,6 +221,8 @@ mod tests {
         write_tools(&first, Target::LinuxX64)?;
         write_tools(&second, Target::LinuxX64)?;
         assert_eq!(find_llvm_root(&ambiguous, Target::LinuxX64), None);
+        fs::write(first.join("bin/clang-format"), [])?;
+        assert!(!valid_llvm_root(&first, Target::LinuxX64));
         Ok(())
     }
 
@@ -201,34 +230,8 @@ mod tests {
         let bin = root.join("bin");
         fs::create_dir_all(&bin)?;
         for name in super::required_tools(target) {
-            fs::write(bin.join(name), b"stub")?;
+            super::super::tests::write_executable(&bin.join(name))?;
         }
         Ok(())
-    }
-
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> std::io::Result<Self> {
-            let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "yuki-xtask-llvm-{name}-{}-{serial}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&path)?;
-            Ok(Self(path))
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
     }
 }

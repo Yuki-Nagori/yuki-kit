@@ -97,3 +97,42 @@ fn installs_verified_local_archive_and_repairs_missing_payload() -> crate::Resul
     assert!(install().is_err());
     Ok(())
 }
+
+#[cfg(not(miri))]
+#[test]
+fn cached_profile_requires_matching_marker_and_valid_payload() -> crate::Result {
+    use super::{Project, Staging, cached_profile};
+    use std::fs;
+
+    let fixture = Staging::create(&std::env::temp_dir(), "cache-query")?;
+    let project = Project::from_root(fixture.path().to_path_buf())?;
+    let identity = profile_identity("1.0.0", Target::LinuxX64, &[]);
+    assert_eq!(identity, profile_identity("1.0.0", Target::LinuxX64, &[]));
+    let destination = project
+        .cache()
+        .join("installations/tools/fixture")
+        .join(&identity);
+    let valid = |root: &std::path::Path| root.join("payload").is_file();
+    let query = || cached_profile(&project, "fixture", &identity, valid);
+    assert!(!query()?);
+    fs::create_dir_all(&destination)?;
+    fs::write(destination.join(".complete"), "wrong")?;
+    fs::write(destination.join("payload"), "fixture")?;
+    assert!(!query()?);
+    fs::write(destination.join(".complete"), &identity)?;
+    assert!(query()?);
+    fs::remove_file(destination.join("payload"))?;
+    assert!(!query()?);
+    Ok(())
+}
+
+#[cfg(not(miri))]
+pub(super) fn write_executable(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::write(path, "fixture")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}

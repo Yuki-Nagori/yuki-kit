@@ -1,10 +1,10 @@
 //! `yuki-kit` 工作区开发调度入口（薄包装，核心逻辑复用 `yuki-xtask`）。
 
 use std::env;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-use yuki_xtask::diagnostics::{self, MiriSpec};
+use yuki_xtask::diagnostics::{self, MiriHome, MiriMode, MiriSpec};
 use yuki_xtask::layering::{self, LayerSpec, LayeringPolicy};
 use yuki_xtask::paths::Project;
 use yuki_xtask::{
@@ -13,6 +13,7 @@ use yuki_xtask::{
 };
 
 mod ci_test;
+mod provision;
 
 const XTASK_PACKAGE: &str = "xtask";
 const HOOK_BINARY: &str = "kit-git-hook";
@@ -55,6 +56,17 @@ const LAYERING_POLICY: LayeringPolicy = LayeringPolicy {
     forbidden_engine_prefixes: &[],
     max_engine_free_rank: 1,
     forbidden_product_prefixes: &[],
+};
+
+const CI_POLICY: test_scope::CiPolicy<'static> = test_scope::CiPolicy {
+    independent_paths: &["tools/sdk/", ".github/workflows/sdk-googletest.yml"],
+    // 平台库使用单独的隔离配置，仍属于 Miri 的检查范围。
+    miri_packages: &[
+        "yuki-agent-core",
+        "yuki-agent-providers",
+        "yuki-xtask",
+        "yuki-platform",
+    ],
 };
 
 const MIRI_SPEC: MiriSpec<'static> = MiriSpec {
@@ -110,9 +122,20 @@ fn dispatch() -> Result {
             ci_test::run_full(&project)?;
             hooks::check_build(&project, XTASK_PACKAGE, HOOK_BINARY, true)
         }
+        Some("provision") => provision::run(&project, &args[1..]),
         Some("ub-check") => {
-            reject_extra_args("ub-check", &args[1..])?;
-            run_miri(&project)
+            let mut mode = MiriMode::Full;
+            let mut home = MiriHome::Shared;
+            for flag in &args[1..] {
+                match flag.as_str() {
+                    "--quick" if mode == MiriMode::Full => mode = MiriMode::Quick,
+                    "--isolated" if home == MiriHome::Shared => home = MiriHome::Isolated,
+                    _ => {
+                        return Err(format!("未知或重复 ub-check 参数：{flag}\n{}", usage()).into());
+                    }
+                }
+            }
+            run_miri(&project, mode, home)
         }
         Some("coverage") => {
             reject_extra_args("coverage", &args[1..])?;
@@ -224,19 +247,13 @@ fn run_test_plan(project: &Project, args: &[String]) -> Result {
             false,
         ),
     };
-    let mut output = io::stdout().lock();
-    let plan = test_scope::write_ci_plan(project, &paths, force_full, &mut output)?;
-    writeln!(
-        output,
-        "miri={}",
-        plan.full_scope || !plan.packages.is_empty()
-    )?;
+    CI_POLICY.write_ci_plan(project, &paths, force_full, io::stdout().lock())?;
     Ok(())
 }
 
-fn run_miri(project: &Project) -> Result {
-    diagnostics::miri(project, &MIRI_SPEC)?;
-    let mut command = diagnostics::miri_command(project);
+fn run_miri(project: &Project, mode: MiriMode, home: MiriHome) -> Result {
+    home.run(project, mode, &MIRI_SPEC)?;
+    let mut command = home.command(project, mode);
     command.env("MIRIFLAGS", "-Zmiri-disable-isolation").args([
         "test",
         "--locked",
@@ -252,11 +269,13 @@ fn run_miri(project: &Project) -> Result {
 }
 
 fn usage() -> &'static str {
-    "用法：cargo <format|lint|quality|ub-check|coverage|dependency-audit|test-plan|test-rust|verify-changed|ci-test|hooks>\n\
+    "用法：cargo <format|lint|quality|provision|ub-check|coverage|dependency-audit|test-plan|test-rust|verify-changed|ci-test|hooks>\n\
      - cargo format [--check]\n\
      - cargo lint [layering|clippy [--package <pkg>]] --check\n\
      - cargo quality\n\
-     - cargo ub-check\n\
+     - cargo provision [--cache-info] [--quality] [--coverage] [--miri]\n\
+     - cargo run --locked -p xtask --features llvm,qt -- provision [--llvm] [--qt]\n\
+     - cargo ub-check [--quick] [--isolated]\n\
      - cargo coverage\n\
      - cargo dependency-audit\n\
      - cargo test-plan [--base <ref> | --ci [--force-full | --base <ref>]]\n\

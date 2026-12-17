@@ -74,8 +74,25 @@ fn serial_handoff_and_explicit_history() -> Result<(), Error> {
 #[test]
 fn invalid_streams_never_dispatch() {
     let now = Instant::now();
+    let assert_terminal = |mut turn: Turn, mut decoder: Decoder| {
+        assert_eq!(decoder.push(&mut turn, CALL.as_bytes(), now), Ok(true));
+        assert!(matches!(
+            turn.poll(now),
+            Some(Action::Finished(End::ModelFailed))
+        ));
+        assert!(turn.poll(now).is_none());
+    };
+
+    // 单独断言第一个越界字节，避免 EOF 断流掩盖帧上限失效。
+    let (mut turn, mut decoder) = sample(now);
+    assert_eq!(
+        decoder.push(&mut turn, &vec![b'x'; MAX_FRAME], now),
+        Ok(false)
+    );
+    assert_eq!(decoder.push(&mut turn, b"x", now), Err(Error::Limit));
+    assert_terminal(turn, decoder);
+
     for bytes in [
-        vec![b'x'; MAX_FRAME + 1],
         vec![255, b'\n', b'\n'],
         b"event: wrong\ndata: {}\n\n".to_vec(),
         CREATED.as_bytes().to_vec(),
@@ -87,12 +104,7 @@ fn invalid_streams_never_dispatch() {
                 .and_then(|_| decoder.eof(&mut turn, now))
                 .is_err()
         );
-        assert_eq!(decoder.push(&mut turn, CALL.as_bytes(), now), Ok(true));
-        assert!(matches!(
-            turn.poll(now),
-            Some(Action::Finished(End::ModelFailed))
-        ));
-        assert!(turn.poll(now).is_none());
+        assert_terminal(turn, decoder);
     }
 }
 

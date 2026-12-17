@@ -131,6 +131,25 @@ pub const fn archives(target: Target) -> &'static [Archive<'static>] {
     }
 }
 
+/// 返回宿主平台制品清单的缓存身份。
+///
+/// # Errors
+/// 宿主平台不受支持时返回错误。
+pub fn cache_identity() -> Result<String> {
+    let target = Target::host()?;
+    Ok(super::profile_identity(VERSION, target, archives(target)))
+}
+
+/// 检查宿主平台安装标记和必需文件，不下载制品。
+///
+/// # Errors
+/// 宿主平台不受支持或读取标记失败时返回错误。
+pub fn cached(project: &Project) -> Result<bool> {
+    let target = Target::host()?;
+    let identity = cache_identity()?;
+    super::cached_profile(project, "qt", &identity, |root| complete(root, target))
+}
+
 /// 安装宿主平台的 Qt SDK，返回已校验的缓存目录。
 ///
 /// `extractor` 由调用方提供；传 `None` 时公共安装器使用 CMake 自带的解包能力。
@@ -166,12 +185,18 @@ fn complete(root: &Path, target: Target) -> bool {
     } else {
         ["bin/qmlformat", "bin/lrelease"]
     };
-    CONFIGS
-        .iter()
-        .copied()
-        .chain(tools)
-        .all(|file| root.join(file).is_file())
-        && (target != Target::LinuxX64 || root.join("lib/libicui18n.so.73").is_file())
+    let present = |file: &str| {
+        root.join(file)
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    };
+    CONFIGS.iter().all(|file| present(file))
+        && tools.iter().all(|file| {
+            root.join(file)
+                .metadata()
+                .is_ok_and(|m| crate::tools::executable_file(&m))
+        })
+        && (target != Target::LinuxX64 || present("lib/libicui18n.so.73"))
 }
 
 #[cfg(test)]
@@ -270,7 +295,7 @@ fn incomplete_selected_components_invalidate_the_sdk() -> Result {
     {
         let path = root.join(file);
         fs::create_dir_all(path.parent().ok_or("夹具路径缺少父目录")?)?;
-        fs::write(&path, "fixture")?;
+        super::tests::write_executable(&path)?;
     }
     assert!(complete(root, Target::LinuxX64));
     for missing in [
@@ -280,7 +305,10 @@ fn incomplete_selected_components_invalidate_the_sdk() -> Result {
     ] {
         fs::remove_file(root.join(missing))?;
         assert!(!complete(root, Target::LinuxX64), "{missing}");
-        fs::write(root.join(missing), "fixture")?;
+        fs::write(root.join(missing), [])?;
+        assert!(!complete(root, Target::LinuxX64));
+        super::tests::write_executable(&root.join(missing))?;
+        assert!(complete(root, Target::LinuxX64));
     }
     Ok(())
 }
