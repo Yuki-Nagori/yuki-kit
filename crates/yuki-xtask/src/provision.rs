@@ -24,6 +24,9 @@ pub enum Tool {
     #[cfg(feature = "qt")]
     /// 官方 Qt 制品。
     Qt,
+    #[cfg(feature = "uv")]
+    /// 官方 uv 可执行文件。
+    Uv,
 }
 
 /// 单一缓存的恢复或保存范围。键不含 CI 平台信息，调用方可叠加镜像或 ABI 标识。
@@ -74,6 +77,14 @@ impl Tool {
                     directory: tool.directory(project),
                 }
             }
+            #[cfg(feature = "uv")]
+            Self::Uv => {
+                let identity = crate::assets::uv::cache_identity()?;
+                Cache {
+                    key: format!("asset-v1-uv-{host}-{identity}"),
+                    directory: project.cache().join("tools/uv").join(identity),
+                }
+            }
             Self::Coverage => return Self::Cargo(LLVM_COV).cache(project),
             Self::Miri(MiriHome::Shared) => return Ok(None),
             Self::Miri(MiriHome::Isolated) => Cache {
@@ -99,6 +110,15 @@ impl Tool {
             Self::Cargo(tool) => {
                 let (binary, reused) = tool.install_with_status(project)?;
                 (Some(binary), Some(reused))
+            }
+            #[cfg(feature = "uv")]
+            Self::Uv => {
+                let tools = project.cache().join("tools");
+                let cached = crate::assets::uv::cached(&tools)?;
+                (
+                    Some(crate::assets::uv::install(project, &tools)?),
+                    Some(cached),
+                )
             }
             Self::Coverage => {
                 let cached = LLVM_COV.cached(project);

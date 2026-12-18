@@ -30,6 +30,7 @@ download = ["dep:sha2"]
 llvm = ["download"]
 tidy-cache = ["download", "dep:shlex"]
 qt = ["download"]
+uv = ["download"]
 
 [dependencies]
 yuki-platform = { path = "../yuki-platform" }

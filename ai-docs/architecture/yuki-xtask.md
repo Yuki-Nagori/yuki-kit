@@ -29,7 +29,7 @@ Git 变更路径用 `test_scope::parse_git_paths` 分隔 NUL 字节。非 UTF-8 
 | 目录安装 | `tools::install_directory_in` 在缓存根内锁定工具、暂存完整目录并发布已标记结果 | 决定制品版本和标识，在安装闭包中选择下载、校验、解包和裁剪方式。 |
 | 编译数据库 | `compile_database` 读写 JSON，解析源码路径与编译器路径，支持 `arguments` 和常用的带引号命令形式 | 合并 CMake/CXX 记录，选择仓库自有翻译单元并核对工具链。 |
 
-LLVM 和 Qt 分别由 `llvm`、`qt` feature 启用官方制品目录。默认构建不选择制品。`download` feature 只提供通用下载与 SHA-256 校验；调用方显式选择制品并调用安装。LLVM 解包、Qt 组件和部署方式各自按使用场景确定。
+LLVM、Qt 和 uv 分别由 `llvm`、`qt`、`uv` feature 启用官方制品目录。默认构建不选择制品。`download` feature 只提供通用下载与 SHA-256 校验；调用方显式选择制品并调用安装。LLVM 解包、Qt 组件和部署方式各自按使用场景确定。
 
 默认布局使用 `tools::install_directory_checked_in` 检查缓存内容。已有布局可用 `install_directory_checked_at` 指定可信的工具根和锁根，分别按 `name/identity` 和 `name.lock` 寻址。所有写者须共用同一把锁和校验规则。仅当 `.complete` 内容等于制品标识且只读校验通过时才无锁返回。未命中先持锁复查，暂存内容通过校验后才写标记并替换旧目录。锁目录与各工具子目录须保持隔离。
 
@@ -106,9 +106,17 @@ fn prepare(
 
 对象缓存用 `CacheKeys::new(backend, host, fingerprint, run, attempt)` 生成恢复前缀与本次唯一保存键。指纹应覆盖工具链、SDK、目标和构建配置。可信构建成功后保存对象，工具准备与对象缓存分开管理。
 
+## Python 工具与 uv
+
+开启 `uv` feature 后，`Tool::Uv` 准备 [uv 官方制品](../../crates/yuki-xtask/src/assets/uv.rs)。默认工具根为 `project.cache().join("tools")`。缓存只包含 `uv/<版本>-<SHA256>` 下的已验证安装。自定义根可以直接传给 `assets::uv::install`，命中时检查完成标记与唯一可执行文件，缺失时持锁下载、验证摘要并解包。
+
+[python_tools::command](../../crates/yuki-xtask/src/python_tools.rs) 接收项目、工具根、消费仓指定的完整 CPython 版本和工具名。返回的命令可追加参数后同步执行。仅使用 `uv run --locked --exact --managed-python --no-build` 和虚拟环境中的可执行文件。消费仓使用 uv 管理项目，维护 `pyproject.toml`、`uv.lock`，按项目隔离工具根。缓存 Python 环境时另计入解释器版本、锁文件、项目配置与 uv 制品身份。
+
 ## 可选 C++ 与 Qt 检查
 
-消费仓按需开启 `cpp-tools`（clang_format、clang_tidy）或 `qt-tools`（qmlformat、qmllint），也可用 `features = ["cpp-tools", "qt-tools"]` 同时开启。两者共用 `native_build::ctest`、`test_scope::NativePolicy` 和根级 `FormatMode`。选测描述受影响的文件类型，输出字段不随编译开关变化。下游按需调度已接入的工具。在上述示例中用下面的调用替换 `policy.write_ci_plan(...)`。两个开关都不引入下载依赖。只在需要安装制品时另选 `llvm` 或 `qt`。
+消费仓按需开启 `cpp-tools`（clang_format、clang_tidy、cmake_tools::run_cmakelang）或 `qt-tools`（qmlformat、qmllint），也可用 `features = ["cpp-tools", "qt-tools"]` 同时开启。两者共用 `native_build::ctest`、`test_scope::NativePolicy` 和根级 `FormatMode`。选测描述受影响的文件类型，输出字段不随编译开关变化。下游按需调度已接入的工具。在上述示例中用下面的调用替换 `policy.write_ci_plan(...)`。两个开关都不引入下载依赖。只在需要安装制品时另选 `llvm` 或 `qt`。
+
+cmakelang 0.6.13 在处理 `install(RUNTIME_DEPENDENCY_SET ...)` 时缺少对应语法。[cmake_tools::run_cmakelang](../../crates/yuki-xtask/src/cmake_tools.rs) 对这种脚本单独接收一份共用配置。调用方提供已经设置工作目录与检查或写入选项的命令、基础配置路径、文件列表及同步执行函数。函数为这次调用追加临时 JSON 语法文件，保留基础格式规则，在回调结束时清理，失败向上传递。该规则会替换文件中所有 install 的解析，混用未列出的子语法时须先补规则。普通脚本传 None，继续自动发现原有配置。
 
 ```rust
 let native = yuki_xtask::test_scope::NativePolicy {

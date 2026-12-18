@@ -16,6 +16,7 @@ path = "../../.githooks/hooks.rs"
 [features]
 llvm = ["yuki-xtask/llvm"]
 qt = ["yuki-xtask/qt"]
+uv = ["yuki-xtask/uv"]
 
 [dependencies]
 yuki-xtask = { path = "../yuki-xtask" }

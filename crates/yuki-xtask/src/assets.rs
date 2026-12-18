@@ -1,20 +1,26 @@
-//! 按 feature 提供官方 LLVM 与 Qt 制品，安装只在显式调用时发生。
+//! 按 feature 提供官方 LLVM、Qt 与 uv 制品，安装只在显式调用时发生。
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(test, feature = "llvm", feature = "qt"))]
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use yuki_platform::host::{HOST_ARCH, HOST_OS, HostOs};
 
 use crate::paths::Project;
-use crate::tools::{Staging, download_and_verify, install_directory_checked_in, sha256_bytes};
+use crate::tools::{Staging, download_and_verify};
+#[cfg(any(test, feature = "llvm", feature = "qt"))]
+use crate::tools::{install_directory_checked_in, sha256_bytes};
 use crate::{Result, command};
 
 #[cfg(feature = "llvm")]
 pub mod llvm;
 #[cfg(feature = "qt")]
 pub mod qt;
+#[cfg(feature = "uv")]
+pub mod uv;
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(1200);
@@ -41,6 +47,7 @@ impl Target {
         }
     }
 
+    #[cfg(any(test, feature = "llvm", feature = "qt"))]
     fn cache_key(self) -> &'static str {
         match self {
             Self::MacosArm64 => "macos-aarch64",
@@ -68,6 +75,7 @@ pub struct Archive<'a> {
     pub kind: ArchiveKind,
 }
 
+#[cfg(any(test, feature = "llvm", feature = "qt"))]
 fn install_profile(
     project: &Project,
     name: &str,
@@ -87,6 +95,7 @@ fn install_profile(
     })
 }
 
+#[cfg(any(test, feature = "llvm", feature = "qt"))]
 fn cached_profile(
     project: &Project,
     name: &str,
@@ -102,6 +111,7 @@ fn cached_profile(
     Ok(crate::tools::completed_install(&destination, identity)? && valid(&destination))
 }
 
+#[cfg(any(test, feature = "llvm", feature = "qt"))]
 fn profile_identity(version: &str, target: Target, archives: &[Archive<'_>]) -> String {
     // 缓存身份覆盖所有会改变解包结果的清单字段。
     let mut manifest = String::new();
