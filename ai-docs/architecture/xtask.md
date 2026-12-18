@@ -24,13 +24,14 @@ CLI 的 `LAYERING_POLICY` 登记[工作区成员](README.md)及允许的依赖�
 
 ## 可选制品
 
-使用 `cargo run --locked -p xtask --features llvm,qt -- provision --llvm --qt` 可逐组准备两种制品，按需删减 feature 和对应参数。详见[消费仓接入](yuki-xtask.md#按需准备与编译缓存)。
+使用 `cargo run --locked -p xtask --features llvm,qt,uv -- provision --llvm --qt --uv` 可逐组准备制品，按需删减 feature 和对应参数。详见[消费仓接入](yuki-xtask.md#按需准备与编译缓存)。
 
-在 kit 根目录显式安装当前宿主的固定制品。命令成功后输出安装根，缓存键由版本、宿主和归档清单组成。库消费者可直接使用 `assets::llvm::install` 或 `assets::qt::install`。
+在 kit 根目录显式安装当前宿主的固定制品。命令成功后输出安装根或 uv 可执行文件路径，缓存键由版本、宿主和归档清单组成。库消费者可直接使用 `assets::llvm::install` 、`assets::qt::install` 或 `assets::uv::install`。
 
 ```sh
 cargo run --locked -p xtask --features llvm -- assets llvm
 cargo run --locked -p xtask --features qt -- assets qt
+cargo run --locked -p xtask --features uv -- assets uv
 ```
 
 [每周诊断](../../.github/workflows/weekly.yml)定时运行三平台全量质量检查。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 使用替身命令和本地夹具。

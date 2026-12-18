@@ -141,7 +141,7 @@ fn dispatch() -> Result {
             reject_extra_args("coverage", &args[1..])?;
             diagnostics::coverage(&project, COVERAGE_BASELINE_PCT)
         }
-        #[cfg(any(feature = "llvm", feature = "qt"))]
+        #[cfg(any(feature = "llvm", feature = "qt", feature = "uv"))]
         Some("assets") => run_assets(&project, &args[1..]),
         Some("dependency-audit") => {
             reject_extra_args("dependency-audit", &args[1..])?;
@@ -180,7 +180,7 @@ fn dispatch() -> Result {
     }
 }
 
-#[cfg(any(feature = "llvm", feature = "qt"))]
+#[cfg(any(feature = "llvm", feature = "qt", feature = "uv"))]
 fn run_assets(project: &Project, arguments: &[String]) -> Result {
     use std::path::Path;
 
@@ -196,11 +196,17 @@ fn run_assets(project: &Project, arguments: &[String]) -> Result {
                 (name.as_str(), Some(Path::new(extractor)))
             }
             _ => return Err(
-                "用法：xtask assets <llvm|qt> [--extractor <路径>] 或 xtask assets qt --version"
+                "用法：xtask assets <llvm|qt> [--extractor <路径>]、xtask assets qt --version 或 xtask assets uv"
                     .into(),
             ),
         };
     let root = match name {
+        #[cfg(feature = "uv")]
+        "uv" if extractor.is_none() => {
+            yuki_xtask::assets::uv::install(project, &project.cache().join("tools"))?
+        }
+        #[cfg(feature = "uv")]
+        "uv" => return Err("uv 不接受 --extractor".into()),
         #[cfg(feature = "llvm")]
         "llvm" => yuki_xtask::assets::llvm::install(project, extractor)?,
         #[cfg(feature = "qt")]
@@ -274,7 +280,7 @@ fn usage() -> &'static str {
      - cargo lint [layering|clippy [--package <pkg>]] --check\n\
      - cargo quality\n\
      - cargo provision [--cache-info] [--quality] [--coverage] [--miri]\n\
-     - cargo run --locked -p xtask --features llvm,qt -- provision [--llvm] [--qt]\n\
+     - cargo run --locked -p xtask --features llvm,qt,uv -- provision [--llvm] [--qt] [--uv]\n\
      - cargo ub-check [--quick] [--isolated]\n\
      - cargo coverage\n\
      - cargo dependency-audit\n\
@@ -284,6 +290,7 @@ fn usage() -> &'static str {
      - cargo ci-test [--base <ref>]\n\
      - cargo hooks <install|check>\n\
      - cargo run --locked -p xtask --features <llvm|qt> -- assets <llvm|qt> [--extractor <路径>]\n\
+     - cargo run --locked -p xtask --features uv -- assets uv\n\
      - cargo run --locked -p xtask --features qt -- assets qt --version"
 }
 

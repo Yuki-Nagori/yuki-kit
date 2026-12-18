@@ -23,6 +23,8 @@ pub(super) fn run(project: &Project, args: &[String]) -> Result {
             "--llvm" => Tool::Llvm,
             #[cfg(feature = "qt")]
             "--qt" => Tool::Qt,
+            #[cfg(feature = "uv")]
+            "--uv" => Tool::Uv,
             _ => return Err(format!("未知、重复或未启用的 provision 参数：{flag}").into()),
         };
         if plan.tools().contains(&tool) {
