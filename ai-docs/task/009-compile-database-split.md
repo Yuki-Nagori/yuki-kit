@@ -32,3 +32,4 @@ Panta 在 Windows 上使用 `clang-cl` 编译数据库时，`shlex::split` 会�
 | 2026-12-19 | macOS，`cargo verify-changed`（初轮与评审修复后复跑） | 通过 |
 | 2026-12-19 | 独立只读评审（`research` 子代理，未参与实现，模型未知） | 无崩毁/安全阻塞；提出 `""` 引号态契约、`-Xclang -internal-*` 与 `/clang:` 转发边界、`shlex` 限非 Windows 及回归用例缺口，均已修复并复验 |
 | 2026-12-19 | GitHub Actions [PR #13](https://github.com/Yuki-Nagori/yuki-kit/pull/13) | 7/7 通过（`scope`、`check`、双 `clippy`、`test-l1`、`test-l2`、`miri`） |
+| 2026-12-19 | GitHub Actions [Weekly #50458536113](https://github.com/Yuki-Nagori/yuki-kit/actions/runs/50458536113) | 仅 `test-l2 (windows-2025, yuki-xtask)` 失败：`tidy_cache::tests::preprocessing_does_not_write_build_outputs` 原用 POSIX 单引号；改用双引号并补充 Windows 反斜杠回归断言 |
