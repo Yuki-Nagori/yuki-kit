@@ -125,7 +125,7 @@ impl TidyCache {
 fn preprocess_args(entry: &CompileCommand, compiler: &Path) -> Option<Vec<String>> {
     let mut args = match &entry.arguments {
         Some(argv) => argv.clone(),
-        None => shlex::split(entry.command.as_deref()?)?,
+        None => crate::compile_database::split_command(entry.command.as_deref()?).ok()?,
     }
     .into_iter();
     if Path::new(&args.next()?) != compiler {

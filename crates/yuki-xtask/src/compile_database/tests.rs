@@ -439,3 +439,176 @@ fn detects_same_length_change_beyond_first_chunk() -> crate::Result {
     assert_eq!(read(&path)?, [entry]);
     Ok(())
 }
+
+#[test]
+fn splits_windows_command_lines_with_spaces_escapes_and_empty_args() -> Result<(), String> {
+    assert_eq!(super::split_windows_command("")?, Vec::<String>::new());
+    assert_eq!(super::split_windows_command("  \t ")?, Vec::<String>::new());
+    let parsed = super::split_windows_command(
+        r#""C:\LLVM 工具\clang-cl.exe" /I "C:\Qt SDK\include\Qt Core" "-DTAIL=C:\path with space\\" "-DQUOTE=one\"two" "" -c "C:\src\main.cpp""#,
+    )?;
+    assert_eq!(
+        parsed,
+        vec![
+            r"C:\LLVM 工具\clang-cl.exe",
+            "/I",
+            r"C:\Qt SDK\include\Qt Core",
+            r"-DTAIL=C:\path with space\",
+            r#"-DQUOTE=one"two"#,
+            "",
+            "-c",
+            r"C:\src\main.cpp",
+        ]
+    );
+    // 验证引号内 `""` 对齐 CommandLineToArgvW：输出单个 `"` 并退出引号态。
+    assert_eq!(
+        super::split_windows_command(r#"clang.exe "a"" b"#)?,
+        vec!["clang.exe", r#"a""#, "b"]
+    );
+    assert_eq!(
+        super::split_windows_command(r#"clang.exe "a""b c"#)?,
+        vec!["clang.exe", r#"a"b"#, "c"]
+    );
+    assert_eq!(
+        super::split_windows_command(r#"clang.exe """ b"#)?,
+        vec!["clang.exe", r#"""#, "b"]
+    );
+    assert_eq!(
+        super::split_windows_command(r#"clang.exe "a"""#)?,
+        vec!["clang.exe", r#"a""#]
+    );
+    // 验证 argv[0] 不转义反斜杠且允许紧跟非空白参数，及奇数/偶数反斜杠边界。
+    assert_eq!(
+        super::split_windows_command(r#""C:\dir\" arg "foo"bar \\\" "\\\\""#)?,
+        vec![r"C:\dir\", "arg", "foobar", r#"\""#, r"\\"]
+    );
+    assert_eq!(
+        super::split_windows_command(r#"clang.exe a\\"#)?,
+        vec!["clang.exe", r"a\\"]
+    );
+    assert!(super::split_windows_command("clang-cl.exe\0arg").is_err());
+    assert!(super::split_windows_command(r#""C:\unclosed"#).is_err());
+    assert!(super::split_windows_command(r#"clang-cl.exe "unclosed"#).is_err());
+    assert!(super::split_windows_command(r#"clang-cl.exe "escaped\""#).is_err());
+    Ok(())
+}
+
+#[cfg(not(miri))]
+#[test]
+fn excludes_only_canonical_includes_under_root_and_rejects_unsafe_forms() -> Result<(), String> {
+    let temp = temporary_directory()?;
+    let qt = temp.path().join("qt");
+    let qt_extra = temp.path().join("qt-extra");
+    let native = temp.path().join("native");
+    for dir in [
+        qt.join("include"),
+        qt.join("lib/Qt Core"),
+        qt_extra.clone(),
+        native.clone(),
+    ] {
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    }
+    let mut entry = CompileCommand {
+        directory: temp.path().to_path_buf(),
+        file: "source.cc".into(),
+        arguments: None,
+        command: Some(format!(
+            "\"/tools/LLVM 22/clang++\" -I\"{}\" -isystem \"{}\" -imsvc \"{}\" -iframework \"{}\" /external:I \"{}\" -external:I \"{}\" -F \"{}\" /I\"{}\" -I \"{}\" -I\"{}\" -DQT_CORE_LIB=1 -c source.cc",
+            qt.join("include").display(),
+            qt.join("lib/Qt Core").display(),
+            qt.join("include").display(),
+            qt.join("include").display(),
+            qt.join("include").display(),
+            qt.join("include").display(),
+            qt.join("include").display(),
+            qt.join("include").display(),
+            native.display(),
+            qt_extra.display()
+        )),
+        output: None,
+    };
+    super::exclude_include_root(&mut entry, &qt)?;
+    assert_eq!(entry.command, None);
+    assert_eq!(
+        entry.arguments,
+        Some(vec![
+            "/tools/LLVM 22/clang++".into(),
+            "-I".into(),
+            native.display().to_string(),
+            format!("-I{}", qt_extra.display()),
+            "-DQT_CORE_LIB=1".into(),
+            "-c".into(),
+            "source.cc".into(),
+        ])
+    );
+
+    // 相对路径（`..`）与根路径不存在时的保守保留。
+    let mut relative = entry.clone();
+    relative.directory = native.clone();
+    relative.arguments = Some(vec![
+        "compiler".into(),
+        "-I../qt/include".into(),
+        "-I../qt-extra".into(),
+    ]);
+    super::exclude_include_root(&mut relative, &qt)?;
+    assert_eq!(
+        relative.arguments,
+        Some(vec!["compiler".into(), "-I../qt-extra".into()])
+    );
+
+    let mut missing_root = entry.clone();
+    missing_root.arguments = Some(vec!["compiler".into(), "-I/something".into()]);
+    super::exclude_include_root(&mut missing_root, &temp.path().join("missing"))?;
+    assert_eq!(
+        missing_root.arguments,
+        Some(vec!["compiler".into(), "-I/something".into()])
+    );
+
+    // 各类不安全/无法静态展开形式须拒绝。
+    let mut empty = entry.clone();
+    empty.arguments = None;
+    empty.command = None;
+    assert!(super::exclude_include_root(&mut empty, &qt).is_err());
+
+    for bad_args in [
+        vec!["compiler", "-I", "@options.rsp"],
+        vec!["compiler", "-Xclang", "-I/qt"],
+        vec!["compiler", "-Xclang", "-internal-isystem"],
+        vec!["compiler", "/clang:-I/qt"],
+        vec!["compiler", "/clang:-isystem"],
+    ] {
+        let mut bad = entry.clone();
+        bad.arguments = Some(bad_args.into_iter().map(String::from).collect());
+        assert!(super::exclude_include_root(&mut bad, &qt).is_err());
+    }
+
+    let mut missing_path = entry;
+    missing_path.arguments = Some(vec!["compiler".into(), "-I".into()]);
+    assert!(super::exclude_include_root(&mut missing_path, &temp.path().join("missing")).is_err());
+
+    #[cfg(unix)]
+    {
+        let link = temp.path().join("qt-link");
+        std::os::unix::fs::symlink(qt.join("include"), &link).map_err(|error| error.to_string())?;
+        let mut symlinked = CompileCommand {
+            directory: temp.path().to_path_buf(),
+            file: "source.cc".into(),
+            arguments: Some(vec![
+                "compiler".into(),
+                "-I".into(),
+                link.display().to_string(),
+            ]),
+            command: None,
+            output: None,
+        };
+        super::exclude_include_root(&mut symlinked, &qt)?;
+        assert_eq!(symlinked.arguments, Some(vec!["compiler".into()]));
+    }
+    Ok(())
+}
+
+#[test]
+fn split_command_rejects_nul_and_unclosed_quote() {
+    assert!(super::split_command("clang++\0-c").is_err());
+    assert!(super::split_command("clang++ \"unclosed").is_err());
+}
