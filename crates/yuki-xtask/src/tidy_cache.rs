@@ -239,13 +239,31 @@ mod tests {
             file: "a b.cpp".into(),
             arguments: None,
             output: None,
-            command: Some("clang++ -I'inc dir' -c 'a b.cpp' -o file.o".into()),
+            command: Some("clang++ -I\"inc dir\" -c \"a b.cpp\" -o file.o".into()),
         };
         let args = || preprocess_args(&entry, Path::new("clang++"));
         assert_eq!(
             args(),
             Some(["-Iinc dir", "a b.cpp", "-E"].map(String::from).to_vec())
         );
+        #[cfg(windows)]
+        {
+            let windows_entry = CompileCommand {
+                directory: r"C:\build".into(),
+                file: r"C:\src\a b.cpp".into(),
+                arguments: None,
+                output: None,
+                command: Some(r#"clang++ -I"C:\inc dir" -c "C:\src\a b.cpp" -o file.o"#.into()),
+            };
+            assert_eq!(
+                preprocess_args(&windows_entry, Path::new("clang++")),
+                Some(
+                    [r"-IC:\inc dir", r"C:\src\a b.cpp", "-E"]
+                        .map(String::from)
+                        .to_vec()
+                )
+            );
+        }
         for flag in [
             "@options",
             "-MD",
