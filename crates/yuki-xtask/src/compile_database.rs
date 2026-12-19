@@ -190,5 +190,222 @@ fn parse_command_executable(command: &str) -> Result<&str, String> {
     }
 }
 
+/// 按宿主平台规则拆分编译命令字符串（Windows 遵循 `CommandLineToArgvW` 引号与反斜杠规则，
+/// 非 Windows 使用 POSIX `shlex`）。
+///
+/// # Errors
+/// 命令包含内嵌 NUL 或未闭合引号时返回错误。
+pub fn split_command(command: &str) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        split_windows_command(command)
+    }
+    #[cfg(not(windows))]
+    {
+        if command.contains('\0') {
+            return Err("compile command contains NUL".into());
+        }
+        shlex::split(command).ok_or_else(|| "compile command contains invalid quoting".into())
+    }
+}
+
+/// 用纯安全 Rust 解析 Windows 编译命令行。
+///
+/// 约定：忽略前导空格与制表符，空串或纯空白返回空数组，拒绝内嵌 NUL 与未闭合引号。
+/// `argv[0]` 不解释反斜杠转义，仅支持外层成对双引号；`argv[1..]` 遵循 `2n`/`2n+1`
+/// 反斜杠与引号规则，引号内的 `""` 输出单个 `"` 并退出引号态。
+#[cfg(any(windows, test))]
+fn split_windows_command(command: &str) -> Result<Vec<String>, String> {
+    if command.contains('\0') {
+        return Err("compile command contains NUL".into());
+    }
+    let mut chars = command.chars().peekable();
+    let skip_ws = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+        while matches!(chars.peek(), Some(' ' | '\t')) {
+            chars.next();
+        }
+    };
+    skip_ws(&mut chars);
+    if chars.peek().is_none() {
+        return Ok(Vec::new());
+    }
+
+    // `argv[0]`（程序名）不解释反斜杠转义，仅支持外层成对双引号。
+    let mut arguments = Vec::new();
+    let mut program = String::new();
+    if chars.peek() == Some(&'"') {
+        chars.next();
+        let mut closed = false;
+        for ch in chars.by_ref() {
+            if ch == '"' {
+                closed = true;
+                break;
+            }
+            program.push(ch);
+        }
+        if !closed {
+            return Err("compile command has an unclosed quote".into());
+        }
+    } else {
+        while let Some(&ch) = chars.peek() {
+            if ch == ' ' || ch == '\t' {
+                break;
+            }
+            program.push(ch);
+            chars.next();
+        }
+    }
+    arguments.push(program);
+
+    // `argv[1..]` 遵循 2n / 2n+1 反斜杠与双引号规则。
+    loop {
+        skip_ws(&mut chars);
+        if chars.peek().is_none() {
+            break;
+        }
+        let mut arg = String::new();
+        let mut in_quotes = false;
+        while let Some(&ch) = chars.peek() {
+            if !in_quotes && (ch == ' ' || ch == '\t') {
+                break;
+            }
+            if ch == '\\' {
+                let mut backslashes = 0usize;
+                while chars.peek() == Some(&'\\') {
+                    backslashes += 1;
+                    chars.next();
+                }
+                if chars.peek() == Some(&'"') {
+                    for _ in 0..(backslashes / 2) {
+                        arg.push('\\');
+                    }
+                    if backslashes % 2 == 1 {
+                        arg.push('"');
+                        chars.next();
+                    }
+                } else {
+                    for _ in 0..backslashes {
+                        arg.push('\\');
+                    }
+                }
+            } else if ch == '"' {
+                chars.next();
+                if in_quotes && chars.peek() == Some(&'"') {
+                    arg.push('"');
+                    chars.next();
+                    in_quotes = false;
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            } else {
+                arg.push(ch);
+                chars.next();
+            }
+        }
+        if in_quotes {
+            return Err("compile command has an unclosed quote".into());
+        }
+        arguments.push(arg);
+    }
+    Ok(arguments)
+}
+
+fn is_excluded_include(directory: &Path, path: &str, canonical_root: Option<&Path>) -> bool {
+    let Some(root) = canonical_root else {
+        return false;
+    };
+    // 只有实际路径可解析且确认位于根内时才排除；不存在或不可访问时保守保留。
+    directory
+        .join(path)
+        .canonicalize()
+        .is_ok_and(|candidate| candidate.starts_with(root))
+}
+
+/// 移除位于 `root` 下的 include 参数（将命令规范化为 `arguments` 形式），
+/// 同时保留其余头文件与编译选项。调用前应通过 [read_bound] 确保 `command.directory` 为绝对路径。
+///
+/// # Errors
+/// 当命令缺失、包含未展开的 `@response` 文件、含 `-Xclang`/`/clang:` 转发的 include 参数、
+/// 拆词失败或 include 开关缺少路径参数时返回错误。
+pub fn exclude_include_root(command: &mut CompileCommand, root: &Path) -> Result<(), String> {
+    let arguments = if let Some(arguments) = &command.arguments {
+        arguments.clone()
+    } else {
+        split_command(
+            command
+                .command
+                .as_deref()
+                .ok_or("compile command has neither arguments nor command")?,
+        )?
+    };
+    if let Some(response) = arguments.iter().find(|arg| arg.starts_with('@')) {
+        return Err(format!(
+            "compile command contains unexpanded response file: {response}"
+        ));
+    }
+    let prefixes = [
+        "-isystem",
+        "-imsvc",
+        "-iframework",
+        "/external:I",
+        "-external:I",
+        "-I",
+        "-F",
+        "/I",
+    ];
+    let forwarded_prefixes = [
+        "-isystem",
+        "-internal-isystem",
+        "-internal-externc-isystem",
+        "-isystem-after",
+        "-idirafter",
+        "-iquote",
+        "-imsvc",
+        "-iframework",
+        "/external:I",
+        "-external:I",
+        "-I",
+        "-F",
+        "/I",
+    ];
+    if arguments.windows(2).any(|pair| {
+        pair[0] == "-Xclang"
+            && forwarded_prefixes
+                .iter()
+                .any(|prefix| pair[1].starts_with(prefix))
+    }) || arguments.iter().any(|arg| {
+        arg.strip_prefix("/clang:").is_some_and(|rest| {
+            forwarded_prefixes
+                .iter()
+                .any(|prefix| rest.starts_with(prefix))
+        })
+    }) {
+        return Err("compile command contains forwarded include flag".into());
+    }
+    let canonical_root = root.canonicalize().ok();
+    let working_directory = &command.directory;
+    let mut filtered = Vec::new();
+    let mut args = arguments.into_iter();
+    while let Some(arg) = args.next() {
+        if prefixes.contains(&arg.as_str()) {
+            let path = args
+                .next()
+                .ok_or_else(|| format!("{arg} is missing path"))?;
+            if !is_excluded_include(working_directory, &path, canonical_root.as_deref()) {
+                filtered.extend([arg, path]);
+            }
+        } else if !prefixes.iter().any(|prefix| {
+            arg.strip_prefix(prefix).is_some_and(|path| {
+                is_excluded_include(working_directory, path, canonical_root.as_deref())
+            })
+        }) {
+            filtered.push(arg);
+        }
+    }
+    command.arguments = Some(filtered);
+    command.command = None;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

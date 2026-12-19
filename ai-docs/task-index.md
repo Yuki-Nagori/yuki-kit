@@ -10,5 +10,6 @@
 | 006 | [Weekly 本机基准与热点复查](task/006-weekly-benchmark.md) | done | [005](task/005-tool-provision.md) |
 | 007 | [Windows 诊断测试路径比较](task/007-windows-diagnostics.md) | done | [005](task/005-tool-provision.md) |
 | 008 | [CMake 检查与 uv 工具链](task/008-cmakelang.md) | done | [003](task/003-offline-native.md) |
+| 009 | [编译数据库跨平台拆词与 include 过滤](task/009-compile-database-split.md) | done | [005](task/005-tool-provision.md), [008](task/008-cmakelang.md) |
 
 新任务沿用[任务模板](task/_template.md)，按[验证与评审](standards/validation-and-review.md)记录证据。
