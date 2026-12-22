@@ -191,11 +191,9 @@ fn complete(root: &Path, target: Target) -> bool {
             .is_ok_and(|m| m.is_file() && m.len() > 0)
     };
     CONFIGS.iter().all(|file| present(file))
-        && tools.iter().all(|file| {
-            root.join(file)
-                .metadata()
-                .is_ok_and(|m| crate::tools::executable_file(&m))
-        })
+        && tools
+            .iter()
+            .all(|file| crate::tools::usable_executable(&root.join(file)))
         && (target != Target::LinuxX64 || present("lib/libicui18n.so.73"))
 }
 
@@ -295,7 +293,7 @@ fn incomplete_selected_components_invalidate_the_sdk() -> Result {
     {
         let path = root.join(file);
         fs::create_dir_all(path.parent().ok_or("夹具路径缺少父目录")?)?;
-        super::tests::write_executable(&path)?;
+        crate::tools::write_test_executable(&path)?;
     }
     assert!(complete(root, Target::LinuxX64));
     for missing in [
@@ -307,7 +305,7 @@ fn incomplete_selected_components_invalidate_the_sdk() -> Result {
         assert!(!complete(root, Target::LinuxX64), "{missing}");
         fs::write(root.join(missing), [])?;
         assert!(!complete(root, Target::LinuxX64));
-        super::tests::write_executable(&root.join(missing))?;
+        crate::tools::write_test_executable(&root.join(missing))?;
         assert!(complete(root, Target::LinuxX64));
     }
     Ok(())

@@ -9,7 +9,7 @@
 | `credentials` | 按服务和账户读取、更新和清除 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service。无文件回退 | 选择标识、后台调度、授权和保护明文。Linux 需要用户 D-Bus 会话，账户标识禁用点号，Windows 目标为 `账户.服务`，每次读取显式绑定系统后端 |
 | `file-publication` | 同目录候选写入、同步与提交，支持替换或禁止覆盖 | 保持目录稳定、控制提交租约和产品回退 |
 | `crash-reporting` | 安装平台崩溃处理并输出记录，保持 Unix 信号和 Windows 异常后的退出语义 | 日志目录、应用标识与调用时机 |
-| `sdk-discovery` | 探测 macOS SDK 路径与 Windows MSVC 环境 | Qt 与重库的版本、下载、选择和部署 |
+| `sdk-discovery` | 探测 macOS SDK/工具路径（`xcrun`）与 Windows MSVC `cl.exe` 路径及环境 | Qt 与重库的版本、下载、选择和部署 |
 | 有界后台执行 | `execution::Executor` 按调用方设定的 worker 数和在途容量接收作业，支持 panic 回执和关闭后排空 | 工程读写通道、取消、状态提交与终态回执 |
 
 ## 并发与进程
@@ -76,6 +76,6 @@ Linux 默认将 libdbus 一起编译，调用方仍须提供运行时的凭据�
 | 超时临界点 | 轮询先检查耗时，达到时限即进入超时清理 | 同左，进程树清理受 taskkill 限制 | [轮询测试](../../crates/yuki-platform/src/process.rs) |
 | 退出码转发 | 普通退出取低 8 位，信号按 128 加信号号并封顶 255 | 普通退出取低 8 位，无法表示时用回退码 | [状态转换](../../crates/yuki-platform/src/process.rs) |
 | crash-reporting | 子进程写日志并保留 SIGSEGV | 子进程写日志并保留异常码 0xC0000005 | [崩溃子进程](../../crates/yuki-platform/src/crash.rs) |
-| sdk-discovery | macOS 调用 xcrun 并检查目录，Linux 查询 Apple SDK 返回 None | Windows MSVC 目标查找 cl.exe 环境，找不到时返回错误 | [探测实现](../../crates/yuki-platform/src/sdk.rs)，实际 SDK 由消费方验证 |
+| sdk-discovery | macOS 调用 xcrun 并检查目录，Linux 查询 Apple SDK 返回 None | Windows MSVC 目标查找 cl.exe 路径及环境，找不到时返回错误 | [探测实现](../../crates/yuki-platform/src/sdk.rs)，实际 SDK 由消费方验证 |
 
 文件发布成功只说明目标已提交。需要区分目录同步失败的调用方须保留“已提交但耐久性存疑”状态，避免按未提交重试。

@@ -11,5 +11,8 @@
 | 007 | [Windows 诊断测试路径比较](task/007-windows-diagnostics.md) | done | [005](task/005-tool-provision.md) |
 | 008 | [CMake 检查与 uv 工具链](task/008-cmakelang.md) | done | [003](task/003-offline-native.md) |
 | 009 | [编译数据库跨平台拆词与 include 过滤](task/009-compile-database-split.md) | done | [005](task/005-tool-provision.md), [008](task/008-cmakelang.md) |
+| 010 | [系统原生 C/C++ 工具链探测（`xtask native`）](task/010-native-toolchain.md) | done | [005](task/005-tool-provision.md) |
+| 011 | [crate 结构优化、CMake/Ninja 并列工具与 Windows `clang-cl` 手动选择](task/011-build-tools-and-clang-cl.md) | done | [010](task/010-native-toolchain.md) |
+| 012 | [`yuki-platform` 平台模块拆分（`crash` 与 `sdk`）](task/012-platform-module-split.md) | done | [011](task/011-build-tools-and-clang-cl.md) |
 
 新任务沿用[任务模板](task/_template.md)，按[验证与评审](standards/validation-and-review.md)记录证据。

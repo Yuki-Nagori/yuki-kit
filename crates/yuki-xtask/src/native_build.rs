@@ -43,14 +43,9 @@ pub fn bounded_jobs(available: usize, maximum: usize, requested: Option<&str>) -
 }
 
 #[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
-/// 构造运行 CTest 的命令。
+/// 构造运行 CTest 的命令（转发至 [`crate::cmake_tools::ctest`]）。
 pub fn ctest(tool: &Path, build: &Path) -> std::process::Command {
-    let mut process = std::process::Command::new(tool);
-    process
-        .arg("--test-dir")
-        .arg(build)
-        .args(["--no-tests=error", "--output-on-failure"]);
-    process
+    crate::cmake_tools::ctest(tool, build)
 }
 
 #[cfg(test)]

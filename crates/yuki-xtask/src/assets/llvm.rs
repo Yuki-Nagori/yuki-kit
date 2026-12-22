@@ -104,11 +104,9 @@ fn find_llvm_root(staging: &Path, target: Target) -> Option<PathBuf> {
 
 fn valid_llvm_root(root: &Path, target: Target) -> bool {
     let bin = root.join("bin");
-    required_tools(target).iter().all(|name| {
-        bin.join(name)
-            .metadata()
-            .is_ok_and(|m| crate::tools::executable_file(&m))
-    })
+    required_tools(target)
+        .iter()
+        .all(|name| crate::tools::usable_executable(&bin.join(name)))
 }
 
 fn required_tools(target: Target) -> &'static [&'static str] {
@@ -230,7 +228,7 @@ mod fixtures {
         let bin = root.join("bin");
         fs::create_dir_all(&bin)?;
         for name in super::required_tools(target) {
-            super::super::tests::write_executable(&bin.join(name))?;
+            crate::tools::write_test_executable(&bin.join(name))?;
         }
         Ok(())
     }

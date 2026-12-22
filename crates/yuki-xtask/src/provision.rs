@@ -21,6 +21,9 @@ pub enum Tool {
     #[cfg(feature = "llvm")]
     /// 官方 LLVM 制品。
     Llvm,
+    #[cfg(feature = "native")]
+    /// 宿主系统原生 C/C++ 工具链（Windows MSVC、Linux GCC、macOS Clang）。
+    Native,
     #[cfg(feature = "qt")]
     /// 官方 Qt 制品。
     Qt,
@@ -45,16 +48,16 @@ pub struct Prepared {
     pub tool: Tool,
     /// 可保存的缓存。共享 rustup 目录不归消费仓管理。
     pub cache: Option<Cache>,
-    /// Cargo 可执行文件或原生工具根目录。Miri 通过 MiriHome 调用。
+    /// Cargo 可执行文件、原生工具根目录或系统原生 C 编译器路径。Miri 通过 MiriHome 调用。
     pub path: Option<PathBuf>,
-    /// 本地制品是否已存在且校验通过。rustup 组件由工具链自行检查，返回 None。
+    /// 本地制品是否已存在且校验通过。由工具链或系统管理的项返回 None。
     pub cached: Option<bool>,
     /// 包含校验与等待安装锁的时间。
     pub elapsed: Duration,
 }
 
 impl Tool {
-    /// 在恢复前查询缓存，不启动工具或下载。共享 Miri 不导出用户的 rustup 目录。
+    /// 在恢复前查询缓存，不启动工具或下载。共享 Miri 与系统原生工具链不导出独立缓存。
     ///
     /// # Errors
     /// 工具标识不是可移植路径组件或宿主没有对应制品时返回错误。
@@ -87,6 +90,8 @@ impl Tool {
             }
             Self::Coverage => return Self::Cargo(LLVM_COV).cache(project),
             Self::Miri(MiriHome::Shared) => return Ok(None),
+            #[cfg(feature = "native")]
+            Self::Native => return Ok(None),
             Self::Miri(MiriHome::Isolated) => Cache {
                 key: format!("miri-v1-{host}-{NIGHTLY}-rust-src"),
                 directory: project.cache().join("miri/rustup"),
@@ -136,6 +141,8 @@ impl Tool {
                     Some(cached),
                 )
             }
+            #[cfg(feature = "native")]
+            Self::Native => (Some(crate::native::discover()?.c_compiler), None),
             #[cfg(feature = "qt")]
             Self::Qt => {
                 let cached = crate::assets::qt::cached(project)?;

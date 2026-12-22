@@ -143,6 +143,8 @@ fn dispatch() -> Result {
         }
         #[cfg(any(feature = "llvm", feature = "qt", feature = "uv"))]
         Some("assets") => run_assets(&project, &args[1..]),
+        #[cfg(feature = "native")]
+        Some("native") => run_native(&args[1..]),
         Some("dependency-audit") => {
             reject_extra_args("dependency-audit", &args[1..])?;
             diagnostics::dependency_audit(&project, "deny.toml")
@@ -217,6 +219,55 @@ fn run_assets(project: &Project, arguments: &[String]) -> Result {
     Ok(())
 }
 
+#[cfg(feature = "native")]
+fn run_native(arguments: &[String]) -> Result {
+    use std::path::Path;
+    use yuki_xtask::native::{self, NativeKind};
+
+    let mut json = false;
+    let mut kind: Option<NativeKind> = None;
+    let mut clang_cl: Option<&str> = None;
+    let mut iter = arguments.iter();
+    let usage_err =
+        || "用法：xtask native [--kind <msvc|clang-cl|gcc|clang>] [--clang-cl <路径>] [--json]";
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--json" if !json => json = true,
+            "--kind" if kind.is_none() => {
+                let value = iter.next().ok_or_else(usage_err)?;
+                kind = Some(value.parse::<NativeKind>()?);
+            }
+            "--clang-cl" if clang_cl.is_none() => {
+                let value = iter.next().ok_or_else(usage_err)?;
+                if value.is_empty() || value.starts_with('-') {
+                    return Err(usage_err().into());
+                }
+                clang_cl = Some(value.as_str());
+            }
+            _ => return Err(usage_err().into()),
+        }
+    }
+    if clang_cl.is_some() && matches!(kind, Some(selected) if selected != NativeKind::ClangCl) {
+        return Err("--clang-cl 只能与 --kind clang-cl 搭配使用".into());
+    }
+    let toolchain = match (kind, clang_cl) {
+        (_, Some(path)) => native::discover_clang_cl_at(Path::new(path))?,
+        (Some(selected), None) => native::discover_with(selected)?,
+        (None, None) => native::discover()?,
+    };
+    if json {
+        println!("{}", toolchain.to_json_value()?);
+    } else {
+        println!("kind={}", toolchain.kind.as_str());
+        println!("cc={}", toolchain.c_compiler.display());
+        println!("cxx={}", toolchain.cxx_compiler.display());
+        if let Some(sdk) = &toolchain.sdk_path {
+            println!("sdk={}", sdk.display());
+        }
+    }
+    Ok(())
+}
+
 // 分层检查要求每个成员都登记在此表中，可在启动 Cargo 前拒绝未知包与通配符。
 fn validate_packages(packages: &[String]) -> Result {
     for package in packages {
@@ -280,7 +331,7 @@ fn usage() -> &'static str {
      - cargo lint [layering|clippy [--package <pkg>]] --check\n\
      - cargo quality\n\
      - cargo provision [--cache-info] [--quality] [--coverage] [--miri]\n\
-     - cargo run --locked -p xtask --features llvm,qt,uv -- provision [--llvm] [--qt] [--uv]\n\
+     - cargo run --locked -p xtask --features llvm,qt,uv,native -- provision [--llvm] [--qt] [--uv] [--native]\n\
      - cargo ub-check [--quick] [--isolated]\n\
      - cargo coverage\n\
      - cargo dependency-audit\n\
@@ -291,7 +342,8 @@ fn usage() -> &'static str {
      - cargo hooks <install|check>\n\
      - cargo run --locked -p xtask --features <llvm|qt> -- assets <llvm|qt> [--extractor <路径>]\n\
      - cargo run --locked -p xtask --features uv -- assets uv\n\
-     - cargo run --locked -p xtask --features qt -- assets qt --version"
+     - cargo run --locked -p xtask --features qt -- assets qt --version\n\
+     - cargo run --locked -p xtask --features native -- native [--kind <msvc|clang-cl|gcc|clang>] [--clang-cl <路径>] [--json]"
 }
 
 fn reject_extra_args(name: &str, args: &[String]) -> Result {
