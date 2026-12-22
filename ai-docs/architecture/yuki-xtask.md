@@ -28,6 +28,7 @@ Git 变更路径用 `test_scope::parse_git_paths` 分隔 NUL 字节。非 UTF-8 
 | 文件集替换 | `directory::replace_directory_with_files` 按父目录锁定写者，暂存、备份并切换整个目录。切换失败尝试回退，恢复失败报告备份路径 | 提供单层文件集合，保持父目录及祖先稳定，保留 `.yuki-xtask-locks` 与 `.yuki-download-locks` 两个锁目录。读者可能观察到两次重命名之间的间隙。 |
 | 目录安装 | `tools::install_directory_in` 在缓存根内锁定工具、暂存完整目录并发布已标记结果 | 决定制品版本和标识，在安装闭包中选择下载、校验、解包和裁剪方式。 |
 | 编译数据库 | `compile_database` 读写 JSON，解析源码路径与编译器路径，支持 `arguments` 和常用的带引号命令形式 | 合并 CMake/CXX 记录，选择仓库自有翻译单元并核对工具链。 |
+| CMake 与 Ninja 工具 | `cmake_tools` 与 `ninja_tools` 并列常驻开放（零新增外部依赖）：`cmake_tools` 提供 `find`、`find_ctest`、`configure`、`build`、`ctest`（`native` 启用时另有 `configure_with_toolchain`，`cpp-tools` 启用时保留 `run_cmakelang`）；`ninja_tools` 提供 `find`、`version`、`build`（拒绝空目标、`-` 开头目标与 NUL 字符）、`clean`、`list_targets`、`compdb`。`native_build::ctest` 复用 `cmake_tools::ctest`。 | 选择生成器、构建目录、目标、并行度与执行时机。 |
 
 LLVM、Qt 和 uv 分别由 `llvm`、`qt`、`uv` feature 启用官方制品目录。默认构建不选择制品。`download` feature 只提供通用下载与 SHA-256 校验；调用方显式选择制品并调用安装。LLVM 解包、Qt 组件和部署方式各自按使用场景确定。
 
@@ -99,7 +100,8 @@ fn prepare(
 
 - `Tool::cache` 只计算键和目录。Cargo 工具使用宿主、包、可执行文件和锁定版本。自定义工具传入 `tools::CargoTool`。覆盖率会合并重复的 cargo-llvm-cov，并检查当前 Rust 的 llvm-tools。组件不归入 Cargo 工具缓存。
 - 启用 `llvm` 或 `qt` 后，可追加 `.when(cpp, Tool::Llvm)` 或 `.when(qt, Tool::Qt)`。两者按版本、宿主和归档清单独立恢复。可用 `llvm_extractor` 和 `qt_extractor` 分别指定 Windows 7-Zip 和 CMake。
-- `run()` 汇总成功结果，`run_each` 每项成功就通知，准备或回调失败即停止。用 `Prepared.path` 获取工具入口或原生安装根。记录 `cached` 和 `elapsed` 区分本地复用与准备时间。调用方负责限制可信缓存来源、写入权限和精确命中跳过上传，必要时给键追加镜像或 ABI 标识。安装标记与文件检查无法验证不可信缓存。
+- 启用 `native` 后，可调用 `native::discover()`、`native::discover_with(kind)`、`native::discover_clang_cl_at(path)` 或追加 `.when(native, Tool::Native)` 探测或手动选择宿主原生 C/C++ 工具链（Windows 支持 `msvc` 的 `cl.exe` 与 `clang-cl`，均复用 MSVC Build Tools / Windows SDK 环境；Linux 为 `PATH` 中的 `gcc`/`g++`；macOS 为 `xcrun` 中的 `clang`/`clang++` 与 SDK）。该开关启用 `yuki-platform/sdk-discovery`，不引入 `download`，不下载或安装编译器，缺失时直接报错而不回退到 LLVM。`Tool::Native` 无独立归档缓存（`cache` 与 `cached` 均为 `None`）。
+- `run()` 汇总成功结果，`run_each` 每项成功就通知，准备或回调失败即停止。用 `Prepared.path` 获取工具入口、原生安装根或系统原生 C 编译器路径。记录 `cached` 和 `elapsed` 区分本地复用与准备时间；`Miri` 与 `Tool::Native` 的 `cached` 为 `None`。调用方负责限制可信缓存来源、写入权限和精确命中跳过上传，必要时给键追加镜像或 ABI 标识。安装标记与文件检查无法验证不可信缓存。
 - `MiriHome::Isolated.run(project, mode, &spec)` 使用独立的 `.toolchain/miri/rustup`，仅归档这个目录。`.toolchain/miri/sysroot` 和 `target/miri-isolated` 在执行时生成。若组件清单完整但源码或入口残缺，准备失败，须更换损坏的缓存。共享模式沿用用户工具链，不导出缓存。
 
 开启 [`compiler-cache`](../../crates/yuki-xtask/src/compiler_cache.rs) 后自行提供 `CompilerCache` 的后端、程序路径、绝对缓存目录和可选大小。对首次 CMake 配置、构建和 Cargo 命令分别调用 `configure(&mut command)`，执行后用 `stats()?` 读取原始统计。ccache 按编译器内容校验，sccache 还设置 Rust 包装器并关闭增量编译。使用独立 runner 或独立服务端，避免复用其他目录的 sccache 进程。

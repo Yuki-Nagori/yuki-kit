@@ -220,6 +220,55 @@ pub(crate) fn executable_file(metadata: &fs::Metadata) -> bool {
     metadata.is_file() && metadata.len() > 0
 }
 
+/// 跟随符号链接检查目标是否为非空且（在 Unix 上）可执行的普通文件。
+pub(crate) fn usable_executable(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| executable_file(&metadata))
+}
+
+/// 在给定的 `PATH` 值中按顺序查找可执行文件，跳过空段并跟随符号链接。
+///
+/// 命中项经 `std::path::absolute` 按当前工作目录转为绝对路径；转换失败时跳过该候选继续查找。
+pub(crate) fn find_in_paths(
+    paths: Option<&std::ffi::OsStr>,
+    name: &std::ffi::OsStr,
+) -> Option<PathBuf> {
+    let paths = paths?;
+    for dir in std::env::split_paths(paths) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(name);
+        if usable_executable(&candidate)
+            && let Ok(absolute) = std::path::absolute(&candidate)
+        {
+            return Some(absolute);
+        }
+    }
+    None
+}
+
+/// 在当前进程 `PATH` 中按宿主可执行文件命名规则查找工具。
+pub(crate) fn find_in_path_env(name: &str) -> Option<PathBuf> {
+    let file_name = executable_name(name);
+    let path_env = std::env::var_os("PATH");
+    find_in_paths(path_env.as_deref(), std::ffi::OsStr::new(&file_name))
+}
+
+#[cfg(all(
+    test,
+    not(miri),
+    any(feature = "native", feature = "llvm", feature = "qt", feature = "uv")
+))]
+pub(crate) fn write_test_executable(path: &Path) -> io::Result<()> {
+    fs::write(path, b"fixture")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
 impl CargoTool {
     pub(crate) fn directory(self, project: &Project) -> PathBuf {
         project

@@ -125,14 +125,3 @@ fn cached_profile_requires_matching_marker_and_valid_payload() -> crate::Result 
     assert!(!query()?);
     Ok(())
 }
-
-#[cfg(not(miri))]
-pub(super) fn write_executable(path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::write(path, "fixture")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}

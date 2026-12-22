@@ -23,5 +23,5 @@ if [[ ${1:-all} == all || ${1:-} == yuki-platform ]]; then
 fi
 if [[ ${1:-all} == all || ${1:-} == yuki-xtask ]]; then
   cargo test --locked -p yuki-xtask --features tidy-cache,native-test-scope
-  check yuki-xtask native-test-scope compiler-cache cpp-tools qt-tools download llvm qt tidy-cache
+  check yuki-xtask native-test-scope compiler-cache cpp-tools qt-tools download llvm native qt tidy-cache
 fi

@@ -127,13 +127,13 @@ mod tests {
         std::fs::write(dir.join(".complete"), super::cache_identity()?)?;
         assert!(!super::cached(&tools)?);
         let binary = dir.join(yuki_platform::host::executable_name("uv"));
-        super::super::tests::write_executable(&binary)?;
+        crate::tools::write_test_executable(&binary)?;
         assert!(super::cached(&tools)?);
         assert_eq!(super::install(&project, &tools)?, binary);
         let nested = dir.join("archive");
         std::fs::create_dir(&nested)?;
         let other = nested.join(yuki_platform::host::executable_name("uv"));
-        super::super::tests::write_executable(&other)?;
+        crate::tools::write_test_executable(&other)?;
         assert!(!super::cached(&tools)?);
         std::fs::remove_file(binary)?;
         assert_eq!(super::install(&project, &tools)?, other);

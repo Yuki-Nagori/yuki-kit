@@ -1,12 +1,13 @@
 //! Yuki Kit 工程工具库（`xtask` 公共内核）。
 //!
-//! 默认关闭所有可选功能。`native_build`、`compile_database`、`directory` 和 `test_scope` 始终可用。
+//! 默认关闭所有可选功能。`native_build`、`cmake_tools`、`ninja_tools`、`compile_database`、`directory` 和 `test_scope` 始终可用。
 //! - `native-test-scope` 开启 `native_test_scope::{Graph, Selection, run}`。
-//! - `cpp-tools` 和 `qt-tools` 分别开启 CMake/LLVM 和 Qt 检查命令，共用原生选测和 CTest，不安装工具。
+//! - `cpp-tools` 和 `qt-tools` 分别开启 `cpp_tools`/`cmake_tools::run_cmakelang` 和 `qt_tools` 检查命令，共用原生选测和 `native_build::ctest`，不安装工具。
 //! - `compiler-cache` 提供 ccache 与 sccache 子进程配置、统计和对象缓存键。
 //! - `download` 开启 `tools::{sha256_bytes, sha256_file, verify_sha256, download_and_verify}`。
 //! - `uv` 提供 uv 安装和锁定的 Python 工具调用，包含 `download`。
 //! - `llvm` 和 `qt` 各自开启 `assets::llvm::install` 或 `assets::qt::install`，均包含 `download`。
+//! - `native` 开启 `native::{discover, discover_with, discover_clang_cl_at, native_kind_for_os, NativeKind, NativeToolchain}`、`cmake_tools::configure_with_toolchain` 与 `provision::Tool::Native`，复用 `yuki-platform/sdk-discovery`。
 //! - `tidy-cache` 开启 `tidy_cache::TidyCache`，包含 `download`，只缓存 clang-tidy 成功结果。
 //!
 //! 为各产品与基础库工作区提供统一的：
@@ -22,7 +23,6 @@
 
 #[cfg(any(feature = "llvm", feature = "qt", feature = "uv"))]
 pub mod assets;
-#[cfg(feature = "cpp-tools")]
 pub mod cmake_tools;
 pub mod command;
 pub mod compile_database;
@@ -35,9 +35,12 @@ pub mod directory;
 pub mod hooks;
 pub mod layering;
 pub mod metadata;
+#[cfg(feature = "native")]
+pub mod native;
 pub mod native_build;
 #[cfg(feature = "native-test-scope")]
 pub mod native_test_scope;
+pub mod ninja_tools;
 pub mod paths;
 pub mod provision;
 #[cfg(feature = "uv")]

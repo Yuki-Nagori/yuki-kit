@@ -21,6 +21,8 @@ pub(super) fn run(project: &Project, args: &[String]) -> Result {
             "--miri" => Tool::Miri(MiriHome::Isolated),
             #[cfg(feature = "llvm")]
             "--llvm" => Tool::Llvm,
+            #[cfg(feature = "native")]
+            "--native" => Tool::Native,
             #[cfg(feature = "qt")]
             "--qt" => Tool::Qt,
             #[cfg(feature = "uv")]
