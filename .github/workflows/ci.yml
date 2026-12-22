@@ -290,6 +290,32 @@ jobs:
           if ! command -v ninja >/dev/null; then
             choco install ninja --no-progress -y
           fi
+      # VS 18 的标准库要求 Clang >= 22，镜像 PATH 可能仍指向 LLVM 20。
+      - name: Select compatible clang-cl (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          compatible() {
+            local version
+            version="$("$1" --version 2>/dev/null)" || return 1
+            [[ "$version" =~ clang\ version\ ([0-9]+) ]] && (( BASH_REMATCH[1] >= 22 ))
+          }
+          if compatible clang-cl; then
+            exit 0
+          fi
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          vs=""
+          if [[ -x "$vswhere" ]]; then
+            vs="$("$vswhere" -latest -products '*' -property installationPath | tr -d '\r')" || vs=""
+          fi
+          if [[ -n "$vs" ]] && bin="$(cygpath -u "$vs")/VC/Tools/LLVM/x64/bin" && compatible "$bin/clang-cl.exe"; then
+            echo "Using Visual Studio LLVM"
+          else
+            llvm="$(cargo run --locked -q -p xtask --features llvm -- assets llvm --extractor 'C:/Program Files/7-Zip/7z.exe')"
+            bin="$(cygpath -u "$llvm")/bin"
+          fi
+          "$bin/clang-cl.exe" --version
+          cygpath -w "$bin" >> "$GITHUB_PATH"
       - name: Probe native toolchain and run cmake/ninja smoke test
         shell: bash
         run: |
