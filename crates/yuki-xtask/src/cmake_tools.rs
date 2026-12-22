@@ -30,7 +30,8 @@ pub fn configure(cmake: &Path, source: &Path, build: &Path) -> Command {
 ///
 /// 写入 `CMAKE_C_COMPILER`、`CMAKE_CXX_COMPILER`；当 `toolchain.kind` 为 `NativeKind::Clang`
 /// 且 `sdk_path` 存在时写入 `CMAKE_OSX_SYSROOT`，并调用 `toolchain.apply_env`。
-/// Windows 使用 `NativeKind::ClangCl` 时通常应显式传入 `Some("Ninja")` 生成器。
+/// Windows 使用 `NativeKind::ClangCl` 时通常应显式传入 `Some("Ninja")` 生成器；
+/// 使用 Ninja 生成器时，后续构建命令同样需要调用 `toolchain.apply_env`（Ninja 不会持久化 `INCLUDE`/`LIB`）。
 /// 路径参数按原始字节拼接，保留非 UTF-8 路径。
 #[cfg(feature = "native")]
 pub fn configure_with_toolchain(

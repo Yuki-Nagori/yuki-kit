@@ -44,7 +44,10 @@ fn configures_builds_tests_and_cleans_minimal_c_cpp_project() -> Result {
         Some("Ninja"),
         &toolchain,
     ))?;
-    command::run(&mut ninja_tools::build(&ninja, &build, &[], Some(2))?)?;
+    let mut build_cmd = ninja_tools::build(&ninja, &build, &[], Some(2))?;
+    // Windows Ninja 生成器不会将 MSVC 的 INCLUDE/LIB/LIBPATH 写入 build.ninja，构建时同样需要注入工具链环境。
+    toolchain.apply_env(&mut build_cmd);
+    command::run(&mut build_cmd)?;
     command::run(&mut cmake_tools::ctest(&ctest, &build))?;
 
     let targets = command::output(&mut ninja_tools::list_targets(&ninja, &build))?;
