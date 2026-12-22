@@ -47,11 +47,17 @@ fn native_rejects_extra_args_and_has_no_independent_cache() -> std::io::Result<(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "需要 macOS Xcode Command Line Tools，由 CI native-toolchain 执行"]
+#[ignore = "需要宿主 C/C++ 工具链，由 CI native-toolchain 执行"]
 fn native_reports_matching_key_value_json_and_provision_output() -> yuki_xtask::Result {
     let expected = yuki_xtask::native::discover()?;
+    assert!(expected.c_compiler.is_file());
+    assert!(expected.cxx_compiler.is_file());
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(expected.kind, yuki_xtask::native::NativeKind::Clang);
+        assert!(expected.sdk_path.as_ref().is_some_and(|sdk| sdk.is_dir()));
+    }
     let plain = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("native")
         .output()?;
@@ -83,5 +89,34 @@ fn native_reports_matching_key_value_json_and_provision_output() -> yuki_xtask::
     let stderr = String::from_utf8_lossy(&provision.stderr);
     assert!(stderr.contains("Native"), "{stderr}");
     assert!(stderr.contains("本地命中=由工具链管理"), "{stderr}");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "需要 Windows MSVC 和 clang-cl"]
+fn clang_cl_selection_respects_explicit_paths() -> yuki_xtask::Result {
+    let selected = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["native", "--kind", "clang-cl"])
+        .output()?;
+    assert!(selected.status.success(), "{selected:?}");
+    let text = std::str::from_utf8(&selected.stdout)?;
+    assert_eq!(text.lines().next(), Some("kind=clang-cl"));
+    let compiler = text
+        .lines()
+        .find_map(|line| line.strip_prefix("cc="))
+        .ok_or("缺少 clang-cl 路径")?;
+    let explicit = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["native", "--clang-cl", compiler])
+        .output()?;
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(explicit.stdout, selected.stdout);
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["native", "--clang-cl", "Cargo.toml"])
+        .output()?;
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains(".exe"));
     Ok(())
 }

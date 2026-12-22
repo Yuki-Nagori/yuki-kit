@@ -25,6 +25,14 @@ pub fn msvc_tool(target: &str) -> Result<MsvcTool, String> {
     windows::msvc_tool(target)
 }
 
+/// 在 Visual Studio 自带的 LLVM 目录中查找 `clang-cl.exe`，不搜索进程 `PATH`。
+///
+/// 非 Windows 宿主、非 `windows-msvc` 目标或未找到工具时返回 `None`。
+/// 编译所需的 MSVC 与 Windows SDK 环境由 [`msvc_tool`] 提供。
+pub fn visual_studio_clang_cl_path(target: &str) -> Option<PathBuf> {
+    windows::visual_studio_clang_cl_path(target)
+}
+
 /// 查找 MSVC Build Tools 环境变量，供 Ninja 的 SDK 与 CRT 定位使用。
 ///
 /// 非 `windows-msvc` 目标返回空集合。
@@ -79,12 +87,17 @@ mod tests {
 
         let tool = msvc_tool("x86_64-unknown-linux-gnu");
         assert!(tool.is_err());
+        assert_eq!(
+            visual_studio_clang_cl_path("x86_64-unknown-linux-gnu"),
+            None
+        );
     }
 
     #[cfg(not(windows))]
     #[test]
     fn msvc_lookup_fails_on_non_windows_hosts() {
         assert!(msvc_tool("x86_64-pc-windows-msvc").is_err());
+        assert_eq!(visual_studio_clang_cl_path("x86_64-pc-windows-msvc"), None);
         assert!(msvc_environment("x86_64-pc-windows-msvc").is_err());
     }
 

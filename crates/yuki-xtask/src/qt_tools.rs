@@ -32,11 +32,8 @@ pub fn qmlformat(tool: &Path, files: &[PathBuf], mode: FormatMode) -> Result {
 
 /// 构造构建 Qt QML 检查目标的命令。
 pub fn qmllint(cmake: &Path, build: &Path) -> Command {
-    let mut process = Command::new(cmake);
-    process
-        .arg("--build")
-        .arg(build)
-        .args(["--target", "all_qmllint"]);
+    let mut process = crate::cmake_tools::build(cmake, build, None);
+    process.args(["--target", "all_qmllint"]);
     process
 }
 

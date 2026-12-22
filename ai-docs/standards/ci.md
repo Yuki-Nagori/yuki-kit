@@ -1,10 +1,11 @@
 # CI 与质量入口
 
-[CI](../../.github/workflows/ci.yml) 在 PR 和 main 推送时使用 Ubuntu 24.04，仅涉及 Markdown、根目录 LICENSE、`tools/sdk/**` 或 `.github/workflows/sdk-googletest.yml` 时跳过 Rust CI。SDK 路径由独立工作流验证 PR。混合变更在 `test-plan --ci` 和带基线的 `ci-test` 选包前排除这两类 SDK 路径，保留锁文件、共享 Actions、工具链和未知路径的全量回退。PR 的 scope 在合并提交上运行 `cargo test-plan --ci --base <base-sha>`，基线无效时失败。main 和[每周诊断](../../.github/workflows/weekly.yml) 使用 `--ci --force-full`。
+[CI](../../.github/workflows/ci.yml) 在 PR 和 main 推送时以 Ubuntu 24.04 为主，仅涉及 Markdown、根目录 LICENSE、`tools/sdk/**` 或 `.github/workflows/sdk-googletest.yml` 时跳过 Rust CI。SDK 路径由独立工作流验证 PR。混合变更在 `test-plan --ci` 和带基线的 `ci-test` 选包前排除这两类 SDK 路径，保留锁文件、共享 Actions、工具链和未知路径的全量回退。PR 的 scope 在合并提交上运行 `cargo test-plan --ci --base <base-sha>`，基线无效时失败。main 和[每周诊断](../../.github/workflows/weekly.yml) 使用 `--ci --force-full`。
 
+- 选中 xtask、yuki-xtask 或 yuki-platform 任一包时，native-toolchain 在三平台验证 CLI 文本、JSON、provision 以及 CMake、Ninja 和 CTest。Windows 分别用 MSVC 和 clang-cl 构建。第三方 Rust 编译缓存使用独立的 ci-native 配置，仅 main 发布。
 - 选中 yuki-platform 时，credentials 在 Ubuntu、Windows 和 macOS 运行凭据单测及临时条目读写清理。Linux 使用独立 D-Bus 会话与 GNOME Keyring。
 - check 执行格式、分层、hooks 和 Linux 依赖审计。步骤名显示 cargo-deny 的 Actions 缓存命中状态，日志分别记录本地工具准备和四项审计耗时，每次都重新审计。Clippy 对计划并集逐包运行。测试先并行验证 L1，再并行验证 L2。同层失败不取消兄弟作业。仅当 L1 成功或确实为空时才运行非空 L2。全量或直接变更和消费者中包含 Miri 目标包时执行 Linux Miri。仅影响 CLI 包时仍运行检查和测试。PR 使用[小尺寸协议夹具](testing.md)，main、每周和默认手动诊断保留完整尺寸。
-- 每周一 UTC 02:33（北京时间 10:33）和默认手动运行时，三平台分别执行上述格式、分层、hooks 和全量包矩阵，覆盖 Ubuntu 24.04、Windows 2025 和 macOS 26。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 使用替身命令和本地夹具。
+- 每周一 UTC 02:33（北京时间 10:33）和默认手动运行时，三平台分别执行上述格式、分层、hooks 和全量包矩阵，覆盖 Ubuntu 24.04、Windows 2025 和 macOS 26。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 对固定 LLVM 与 Qt 制品使用替身命令和本地夹具，系统原生工具链执行真实构建。
 - 本地先运行 `cargo test-plan` 与 `cargo verify-changed`。完整验证运行 `cargo quality`、`cargo ub-check` 和 `cargo dependency-audit`。交叉编译只作为编译证据。
 - 测试矩阵按包运行 [`bash .cargo/check-features.sh <包名>`](../../.cargo/check-features.sh)，适用于 `yuki-agent-providers`、`yuki-platform` 和 `yuki-xtask`。
 - [SDK 工作流](../../.github/workflows/sdk-googletest.yml)单独验证 macOS arm64、Linux x86_64 和 Windows x86_64。只有在 main 手动选择发布且三平台自检和校验通过时才创建新版本，禁止覆盖已有标签。

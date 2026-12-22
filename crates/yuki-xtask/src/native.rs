@@ -11,9 +11,9 @@ use serde_json::{Map, Value};
 use yuki_platform::host::{HOST_ARCH, HOST_OS, HostOs};
 
 use crate::Result;
-use crate::tools::{find_in_paths, usable_executable};
 
-mod unix;
+mod linux;
+mod macos;
 mod windows;
 
 /// 原生 C/C++ 工具链类型。
@@ -142,7 +142,7 @@ pub fn discover() -> Result<NativeToolchain> {
 /// 手动选择并探测指定的原生 C/C++ 工具链。
 ///
 /// Windows 支持 `Msvc` 和 `ClangCl`（后者复用 MSVC / Windows SDK 环境，
-/// 查找 `clang-cl.exe` 时优先搜索进程 `PATH`，再回退 MSVC 环境 `PATH`）；
+/// 查找 `clang-cl.exe` 时优先搜索进程 `PATH`，再查 MSVC 环境 `PATH` 和 Visual Studio 自带 LLVM 目录）；
 /// Linux 支持 `Gcc`；macOS 支持 `Clang`。
 ///
 /// # Errors
@@ -152,13 +152,14 @@ pub fn discover_with(kind: NativeKind) -> Result<NativeToolchain> {
     match kind {
         NativeKind::Msvc => windows::discover_msvc(HOST_ARCH),
         NativeKind::ClangCl => windows::discover_clang_cl(HOST_ARCH, None),
-        NativeKind::Gcc => unix::linux::discover_gcc(std::env::var_os("PATH").as_deref()),
-        NativeKind::Clang => unix::macos::discover_clang(),
+        NativeKind::Gcc => linux::discover_gcc(std::env::var_os("PATH").as_deref()),
+        NativeKind::Clang => macos::discover_clang(),
     }
 }
 
 /// 在 Windows 上手动指定 `clang-cl.exe` 路径，并搭配 MSVC Build Tools / Windows SDK 环境。
 ///
+/// 文件名必须带 `.exe` 扩展名（不区分大小写），不回退到 Visual Studio 默认工具。
 /// 绝对路径直接校验该文件；带父目录的相对路径先校验该文件，再经 `std::path::absolute`
 /// 转为绝对路径；裸文件名按进程 `PATH` 及 MSVC 环境 `PATH` 的顺序查找。
 ///
@@ -181,33 +182,6 @@ fn validate_kind_for_os(os: HostOs, kind: NativeKind) -> Result {
     } else {
         Err(format!("工具链 {} 不支持当前宿主 {os:?}", kind.as_str()).into())
     }
-}
-
-fn env_path_value(env: &[(OsString, OsString)]) -> Option<&OsStr> {
-    env.iter()
-        .rev()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
-        .map(|(_, value)| value.as_os_str())
-}
-
-fn resolve_tool_path(
-    path: &Path,
-    primary_path: Option<&OsStr>,
-    fallback_path: Option<&OsStr>,
-) -> Option<PathBuf> {
-    if path.is_absolute() {
-        return usable_executable(path).then(|| path.to_path_buf());
-    }
-    if path
-        .parent()
-        .is_some_and(|parent| !parent.as_os_str().is_empty())
-    {
-        return usable_executable(path)
-            .then(|| std::path::absolute(path).ok())
-            .flatten();
-    }
-    let name = path.file_name()?;
-    find_in_paths(primary_path, name).or_else(|| find_in_paths(fallback_path, name))
 }
 
 fn path_to_utf8(label: &str, path: &Path) -> Result<String> {

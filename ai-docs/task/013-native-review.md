@@ -1,0 +1,29 @@
+# 013 · 原生工具链探测、构建与 CI 优化
+
+- 状态：in-progress
+- 依赖：[012](012-platform-module-split.md)
+- 创建 / 更新：2026-12-23 / 2026-12-23
+
+## 目标与范围
+
+落实 #15 评审。调整 yuki-platform SDK、yuki-xtask 原生模块与测试、CLI 集成测试、CI 及相关架构和规范。保持依赖边界与现有接口，按[验证与评审](../standards/validation-and-review.md)检查。
+
+## 实施与验收
+
+- [x] Windows 自动选择 clang-cl 在两份 PATH 后查询 VS，显式路径拒绝无效输入且不回退。拆分平台代码和失败用例。
+- [x] 收拢 CMake、CTest 和 Qt 构建入口，隔离 cmakelang。
+- [ ] 覆盖仅 CLI 变更，减少重复探测，复用编译缓存，实测三平台及 Windows clang-cl。
+
+## 验证与评审
+
+2026-12-23 在仓库根目录、macOS 27.2.1 arm64、Rust 1.100.1 执行。
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test-plan`、`cargo verify-changed`、`cargo quality` | 五包全量通过。并行切换 xtask feature 时首次 quality 的 Qt 查询加载了错误的 CLI，单独重跑完整入口通过。 |
+| `bash .cargo/check-features.sh` 分别指定 yuki-platform、yuki-xtask | 通过 |
+| `cargo dependency-audit`、`actionlint .github/workflows/ci.yml`、`git diff HEAD --check` | 通过。审计保留已有重复版本和未遇到的许可证警告，依赖及锁文件无变化。 |
+| `cargo test --locked -p xtask --features native --test native -- --include-ignored`、`cargo test --locked -p yuki-xtask --features native --test native_build_smoke -- --ignored` | 通过。Apple Clang 配置、构建、CTest、目标与编译数据库列举、清理成功。 |
+| `cargo ub-check`、三平台 CI | 运行后补记 |
+
+原生平台和构建模块由两名实施代理分工，互相只读检查对方的模块。分领域检查还覆盖了 CLI、CI、缓存和文档。独立终审代理检查完整差异。代理模型和推理强度均未知。终审在前序已检查的 CLI 同版本中发现默认 JSON 成功路径的覆盖遗漏，已恢复 `native --json` 并复跑 CLI。保留区分软链接及并发策略的接口。删除空的 Unix 转发层、重复 CTest 参数测试和 macOS 单独探测入口，SDK 断言迁移到 CLI。按调用点计算，macOS 的探测由 8 次减到 5 次，其他平台增加了真实验证，未测量整体耗时收益。VS 回退使用注入夹具覆盖，系统 PATH 命中时不查询 VS。

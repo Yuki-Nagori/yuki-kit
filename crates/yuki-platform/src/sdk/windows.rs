@@ -27,3 +27,14 @@ pub(super) fn msvc_tool(target: &str) -> Result<MsvcTool, String> {
         Err("未找到 MSVC Build Tools / Windows SDK；请安装平台 SDK 后重试".to_owned())
     }
 }
+
+pub(super) fn visual_studio_clang_cl_path(target: &str) -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    if target.contains("windows-msvc") {
+        return cc::windows_registry::find_tool(target, "clang-cl.exe")
+            .map(|tool| tool.path().to_path_buf());
+    }
+    #[cfg(not(windows))]
+    let _ = target;
+    None
+}

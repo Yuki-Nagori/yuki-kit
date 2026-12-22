@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use yuki_platform::host::HOST_OS;
 
-use super::super::{NativeKind, NativeToolchain};
+use super::{NativeKind, NativeToolchain};
 use crate::Result;
 use crate::tools::usable_executable;
 
-pub(in crate::native) fn discover_clang() -> Result<NativeToolchain> {
+pub(super) fn discover_clang() -> Result<NativeToolchain> {
     let c_compiler = find_xcrun_tool("clang")?;
     let cxx_compiler = find_xcrun_tool("clang++")?;
     let sdk_path = yuki_platform::sdk::macos_sdk_path()?;

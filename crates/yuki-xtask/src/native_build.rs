@@ -43,30 +43,11 @@ pub fn bounded_jobs(available: usize, maximum: usize, requested: Option<&str>) -
 }
 
 #[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
-/// 构造运行 CTest 的命令（转发至 [`crate::cmake_tools::ctest`]）。
-pub fn ctest(tool: &Path, build: &Path) -> std::process::Command {
-    crate::cmake_tools::ctest(tool, build)
-}
+pub use crate::cmake_tools::ctest;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(any(feature = "cpp-tools", feature = "qt-tools"))]
-    fn ctest_rejects_empty_selection() {
-        let tool = Path::new("test tool");
-        let build = Path::new("build path");
-        assert_eq!(
-            ctest(tool, build).get_args().collect::<Vec<_>>(),
-            [
-                "--test-dir",
-                "build path",
-                "--no-tests=error",
-                "--output-on-failure"
-            ]
-        );
-    }
 
     #[test]
     fn limits_concurrent_jobs() {

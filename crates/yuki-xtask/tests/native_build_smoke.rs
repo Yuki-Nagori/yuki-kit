@@ -8,7 +8,17 @@ use yuki_xtask::{Result, cmake_tools, command, native, ninja_tools, tools::Stagi
 #[test]
 #[ignore = "需要本机 cmake、ninja、ctest 与系统原生 C/C++ 工具链"]
 fn configures_builds_tests_and_cleans_minimal_c_cpp_project() -> Result {
-    let toolchain = native::discover()?;
+    run_project(&native::discover()?)
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "需要 Windows MSVC、clang-cl 与 Ninja"]
+fn builds_with_clang_cl_and_msvc_sdk() -> Result {
+    run_project(&native::discover_with(native::NativeKind::ClangCl)?)
+}
+
+fn run_project(toolchain: &native::NativeToolchain) -> Result {
     let cmake = cmake_tools::find().ok_or("未找到 cmake")?;
     let ctest = cmake_tools::find_ctest().ok_or("未找到 ctest")?;
     let ninja = ninja_tools::find().ok_or("未找到 ninja")?;
@@ -32,9 +42,14 @@ fn configures_builds_tests_and_cleans_minimal_c_cpp_project() -> Result {
         src.join("helper.c"),
         "int smoke_value(void) { return 0; }\n",
     )?;
+    let compiler_check = if toolchain.kind == native::NativeKind::ClangCl {
+        "#if !defined(__clang__) || !defined(_MSC_VER)\n#error expected clang-cl\n#endif\n"
+    } else {
+        ""
+    };
     fs::write(
         src.join("main.cpp"),
-        "extern \"C\" int smoke_value(void);\nint main() { return smoke_value(); }\n",
+        [compiler_check, "#include <cstdio>\nextern \"C\" int smoke_value(void);\nint main() { return smoke_value(); }\n"].concat(),
     )?;
 
     command::run(&mut cmake_tools::configure_with_toolchain(
@@ -42,7 +57,7 @@ fn configures_builds_tests_and_cleans_minimal_c_cpp_project() -> Result {
         &src,
         &build,
         Some("Ninja"),
-        &toolchain,
+        toolchain,
     ))?;
     let mut build_cmd = ninja_tools::build(&ninja, &build, &[], Some(2))?;
     // Windows Ninja 生成器不会将 MSVC 的 INCLUDE/LIB/LIBPATH 写入 build.ninja，构建时同样需要注入工具链环境。

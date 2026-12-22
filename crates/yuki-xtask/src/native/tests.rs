@@ -120,14 +120,12 @@ fn json_output_preserves_fields_and_rejects_non_utf8() -> Result {
 
 #[cfg(not(miri))]
 #[test]
-fn discover_gcc_and_clang_cl_resolution_handle_paths_and_failures() -> Result {
+fn gcc_skips_unusable_files_and_requires_both_compilers() -> Result {
     let fixture = crate::tools::Staging::create(&std::env::temp_dir(), "native-discover")?;
     let first = fixture.path().join("first");
     let second = fixture.path().join("second");
-    let msvc_bin = fixture.path().join("msvc");
     fs::create_dir_all(&first)?;
     fs::create_dir_all(&second)?;
-    fs::create_dir_all(&msvc_bin)?;
 
     // 空文件在所有平台上都不可用；Unix 上非可执行非空文件同样应被跳过。
     let empty = first.join("gcc");
@@ -143,7 +141,7 @@ fn discover_gcc_and_clang_cl_resolution_handle_paths_and_failures() -> Result {
     crate::tools::write_test_executable(&exec_gxx)?;
 
     let path_env = std::env::join_paths([Path::new(""), first.as_path(), second.as_path()])?;
-    let gcc = unix::linux::discover_gcc(Some(&path_env))?;
+    let gcc = linux::discover_gcc(Some(&path_env))?;
     assert_eq!(gcc.kind, NativeKind::Gcc);
     let abs_gcc = std::path::absolute(&exec_gcc)?;
     assert_eq!(gcc.c_compiler, abs_gcc);
@@ -153,92 +151,34 @@ fn discover_gcc_and_clang_cl_resolution_handle_paths_and_failures() -> Result {
 
     // 缺少 g++ 时必须报错，不能静默回退。
     fs::remove_file(&exec_gxx)?;
-    assert!(unix::linux::discover_gcc(Some(&path_env)).is_err());
-    assert!(unix::linux::discover_gcc(None).is_err());
+    assert!(linux::discover_gcc(Some(&path_env)).is_err());
+    assert!(linux::discover_gcc(None).is_err());
 
-    // 相对编译器名应按优先顺序解析，并遵循大小写不敏感匹配与后写覆盖语义。
-    let env = vec![
-        (OsString::from("PATH"), OsString::from(first.as_os_str())),
-        (OsString::from("Path"), path_env.clone()),
-    ];
-    assert_eq!(
-        resolve_tool_path(Path::new("gcc"), env_path_value(&env), None),
-        Some(abs_gcc.clone())
-    );
-    assert_eq!(
-        resolve_tool_path(Path::new("gcc"), None, Some(&path_env)),
-        Some(abs_gcc.clone())
-    );
-    assert_eq!(
-        resolve_tool_path(Path::new("missing"), env_path_value(&env), None),
-        None
-    );
-    // 带父目录的相对路径不得丢弃父目录去 PATH 查找。
-    assert_eq!(
-        resolve_tool_path(Path::new("nonexistent/gcc"), env_path_value(&env), None),
-        None
-    );
-    assert_eq!(
-        resolve_tool_path(&abs_gcc, None, None),
-        Some(abs_gcc.clone())
-    );
-
-    // clang-cl 组合保留 MSVC 环境变量，并优先选择进程 PATH，其次回退 MSVC env PATH。
-    let clang_cl_name = yuki_platform::host::executable_name("clang-cl");
-    let user_clang_cl = second.join(&clang_cl_name);
-    let vs_clang_cl = msvc_bin.join(&clang_cl_name);
-    crate::tools::write_test_executable(&vs_clang_cl)?;
-    let msvc_env = vec![
-        (OsString::from("INCLUDE"), OsString::from("C:\\inc")),
-        (OsString::from("Path"), OsString::from(msvc_bin.as_os_str())),
-    ];
-    let from_msvc = windows::discover_clang_cl_from(msvc_env.clone(), None, None)?;
-    assert_eq!(from_msvc.kind, NativeKind::ClangCl);
-    assert_eq!(from_msvc.c_compiler, std::path::absolute(&vs_clang_cl)?);
-    assert_eq!(from_msvc.cxx_compiler, std::path::absolute(&vs_clang_cl)?);
-    assert_eq!(from_msvc.env, msvc_env);
-
-    crate::tools::write_test_executable(&user_clang_cl)?;
-    let from_user = windows::discover_clang_cl_from(msvc_env.clone(), Some(&path_env), None)?;
-    assert_eq!(from_user.c_compiler, std::path::absolute(&user_clang_cl)?);
-
-    let explicit = windows::discover_clang_cl_from(msvc_env.clone(), None, Some(&vs_clang_cl))?;
-    assert_eq!(explicit.c_compiler, std::path::absolute(&vs_clang_cl)?);
-    assert!(
-        windows::discover_clang_cl_from(msvc_env, None, Some(&fixture.path().join("absent")))
-            .is_err()
-    );
-
-    // 符号链接目标必须跟随解析，拒绝悬空链接和指向空文件的链接。
-    #[cfg(unix)]
-    {
-        let link_dir = fixture.path().join("links");
-        fs::create_dir_all(&link_dir)?;
-        let valid_link = link_dir.join("valid-gcc");
-        let dangling_link = link_dir.join("dangling-gcc");
-        let empty_link = link_dir.join("empty-gcc");
-        std::os::unix::fs::symlink(&exec_gcc, &valid_link)?;
-        std::os::unix::fs::symlink(fixture.path().join("missing"), &dangling_link)?;
-        std::os::unix::fs::symlink(&empty, &empty_link)?;
-        assert!(usable_executable(&valid_link));
-        assert!(!usable_executable(&dangling_link));
-        assert!(!usable_executable(&empty_link));
-    }
-
-    // Provision 集成契约：Tool::Native 不导出独立缓存。
-    let project = crate::paths::Project::from_root(fixture.path().to_path_buf())?;
-    assert_eq!(crate::provision::Tool::Native.cache(&project)?, None);
     Ok(())
 }
 
-#[cfg(all(target_os = "macos", not(miri)))]
+#[cfg(all(unix, not(miri)))]
 #[test]
-#[ignore = "需要 macOS Xcode Command Line Tools，由 CI native-toolchain 执行"]
-fn macos_host_discovers_system_clang_and_sdk() -> Result {
-    let toolchain = discover()?;
-    assert_eq!(toolchain.kind, NativeKind::Clang);
-    assert!(toolchain.c_compiler.is_file());
-    assert!(toolchain.cxx_compiler.is_file());
-    assert!(toolchain.sdk_path.as_ref().is_some_and(|sdk| sdk.is_dir()));
+fn executable_links_require_valid_targets() -> Result {
+    use crate::tools::usable_executable;
+    use std::os::unix::fs::symlink;
+    let fixture = crate::tools::Staging::create(&std::env::temp_dir(), "native-links")?;
+    let target = fixture.path().join("gcc");
+    let link = fixture.path().join("link");
+    symlink(&target, &link)?;
+    assert!(!usable_executable(&link));
+    fs::write(&target, b"")?;
+    assert!(!usable_executable(&link));
+    crate::tools::write_test_executable(&target)?;
+    assert!(usable_executable(&link));
+    Ok(())
+}
+
+#[cfg(not(miri))]
+#[test]
+fn native_provision_has_no_independent_cache() -> Result {
+    let fixture = crate::tools::Staging::create(&std::env::temp_dir(), "native-cache")?;
+    let project = crate::paths::Project::from_root(fixture.path().to_path_buf())?;
+    assert_eq!(crate::provision::Tool::Native.cache(&project)?, None);
     Ok(())
 }

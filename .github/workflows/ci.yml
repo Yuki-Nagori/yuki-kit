@@ -252,6 +252,7 @@ jobs:
   native-toolchain:
     needs: scope
     if: >-
+      contains(fromJSON(needs.scope.outputs.packages), 'xtask') ||
       contains(fromJSON(needs.scope.outputs.packages), 'yuki-xtask') ||
       contains(fromJSON(needs.scope.outputs.packages), 'yuki-platform')
     strategy:
@@ -263,6 +264,10 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/project-toolchain
+      - id: cache
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-native
       - name: Install GCC, CMake and Ninja (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -288,13 +293,11 @@ jobs:
       - name: Probe native toolchain and run cmake/ninja smoke test
         shell: bash
         run: |
-          cargo run --locked -p xtask --features native -- native
-          cargo run --locked -p xtask --features native -- native --json
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cargo run --locked -p xtask --features native -- native --kind msvc
-          fi
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            cargo test --locked -p yuki-xtask --no-default-features --features native --lib native::tests::macos_host_discovers_system_clang_and_sdk -- --ignored --exact
-            cargo test --locked -p xtask --no-default-features --features native --test native native_reports_matching_key_value_json_and_provision_output -- --ignored --exact
-          fi
-          cargo test --locked -p yuki-xtask --no-default-features --features native --test native_build_smoke -- --ignored --nocapture
+          cargo test --locked -p xtask --features native --test native -- --ignored
+          cargo test --locked -p yuki-xtask --features native --test native_build_smoke -- --ignored --nocapture
+      - if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-native
+          mode: save
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}

@@ -4,7 +4,7 @@
 //! - `file-publication` 提供 `file_publication::StagedFile::{prepare, commit}` 和 `publish_without_replace`。
 //! - `credentials` 提供 `credentials::{read_password, set_password, delete_password}`。
 //! - `crash-reporting` 在 Unix 和 Windows 提供 `crash::{install_crash_handler, crash_log_path}`。
-//! - `sdk-discovery` 提供 `sdk::{MsvcTool, msvc_tool, msvc_environment, macos_sdk_path, macos_tool_path}`。
+//! - `sdk-discovery` 提供 `sdk::{MsvcTool, msvc_tool, msvc_environment, visual_studio_clang_cl_path, macos_sdk_path, macos_tool_path}`。
 //! - `test-support` 供测试使用 `staging::Staging::temporary`。
 //!
 
