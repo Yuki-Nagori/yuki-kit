@@ -233,6 +233,7 @@ fn discover_gcc_and_clang_cl_resolution_handle_paths_and_failures() -> Result {
 
 #[cfg(all(target_os = "macos", not(miri)))]
 #[test]
+#[ignore = "需要 macOS Xcode Command Line Tools，由 CI native-toolchain 执行"]
 fn macos_host_discovers_system_clang_and_sdk() -> Result {
     let toolchain = discover()?;
     assert_eq!(toolchain.kind, NativeKind::Clang);

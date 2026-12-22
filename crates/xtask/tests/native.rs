@@ -49,6 +49,7 @@ fn native_rejects_extra_args_and_has_no_independent_cache() -> std::io::Result<(
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "需要 macOS Xcode Command Line Tools，由 CI native-toolchain 执行"]
 fn native_reports_matching_key_value_json_and_provision_output() -> yuki_xtask::Result {
     let expected = yuki_xtask::native::discover()?;
     let plain = Command::new(env!("CARGO_BIN_EXE_xtask"))
