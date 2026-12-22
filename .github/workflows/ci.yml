@@ -248,3 +248,49 @@ jobs:
           '
       - if: runner.os != 'Linux'
         run: cargo test --locked -p yuki-platform --features credentials --lib credentials::tests::temporary_system_entry -- --ignored --exact
+
+  native-toolchain:
+    needs: scope
+    if: >-
+      contains(fromJSON(needs.scope.outputs.packages), 'yuki-xtask') ||
+      contains(fromJSON(needs.scope.outputs.packages), 'yuki-platform')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: ./.github/actions/project-toolchain
+      - name: Install GCC, CMake and Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ cmake ninja-build
+      - name: Ensure CMake and Ninja (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          missing=()
+          command -v cmake >/dev/null || missing+=(cmake)
+          command -v ninja >/dev/null || missing+=(ninja)
+          if ((${#missing[@]} > 0)); then
+            brew install "${missing[@]}"
+          fi
+      - name: Ensure Ninja (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if ! command -v ninja >/dev/null; then
+            choco install ninja --no-progress -y
+          fi
+      - name: Probe native toolchain and run cmake/ninja smoke test
+        shell: bash
+        run: |
+          cargo run --locked -p xtask --features native -- native
+          cargo run --locked -p xtask --features native -- native --json
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cargo run --locked -p xtask --features native -- native --kind msvc
+          fi
+          cargo test --locked -p yuki-xtask --no-default-features --features native --test native_build_smoke -- --ignored --nocapture
