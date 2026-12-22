@@ -14,6 +14,6 @@
 | 010 | [系统原生 C/C++ 工具链探测（`xtask native`）](task/010-native-toolchain.md) | done | [005](task/005-tool-provision.md) |
 | 011 | [crate 结构优化、CMake/Ninja 并列工具与 Windows `clang-cl` 手动选择](task/011-build-tools-and-clang-cl.md) | done | [010](task/010-native-toolchain.md) |
 | 012 | [`yuki-platform` 平台模块拆分（`crash` 与 `sdk`）](task/012-platform-module-split.md) | done | [011](task/011-build-tools-and-clang-cl.md) |
-| 013 | [原生工具链探测、构建与 CI 优化](task/013-native-review.md) | in-progress | [012](task/012-platform-module-split.md) |
+| 013 | [原生工具链探测、构建与 CI 优化](task/013-native-review.md) | done | [012](task/012-platform-module-split.md) |
 
 新任务沿用[任务模板](task/_template.md)，按[验证与评审](standards/validation-and-review.md)记录证据。
