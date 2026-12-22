@@ -100,6 +100,7 @@ fn prepare(
 
 - `Tool::cache` 只计算键和目录。Cargo 工具使用宿主、包、可执行文件和锁定版本。自定义工具传入 `tools::CargoTool`。覆盖率会合并重复的 cargo-llvm-cov，并检查当前 Rust 的 llvm-tools。组件不归入 Cargo 工具缓存。
 - 启用 `llvm` 或 `qt` 后，可追加 `.when(cpp, Tool::Llvm)` 或 `.when(qt, Tool::Qt)`。两者按版本、宿主和归档清单独立恢复。可用 `llvm_extractor` 和 `qt_extractor` 分别指定 Windows 7-Zip 和 CMake。
+- Windows 选择 `clang-cl` 时依次查找进程 PATH、MSVC 环境 PATH 和 VS 内置 LLVM。显式指定的文件须为非空的 .exe，裸文件名仅搜索两份 PATH，指定失败直接报错。同一构建流程复用探测结果，配置和构建子进程均需注入工具链环境。
 - 启用 `native` 后，可调用 `native::discover()`、`native::discover_with(kind)`、`native::discover_clang_cl_at(path)` 或追加 `.when(native, Tool::Native)` 探测或手动选择宿主原生 C/C++ 工具链（Windows 支持 `msvc` 的 `cl.exe` 与 `clang-cl`，均复用 MSVC Build Tools / Windows SDK 环境；Linux 为 `PATH` 中的 `gcc`/`g++`；macOS 为 `xcrun` 中的 `clang`/`clang++` 与 SDK）。该开关启用 `yuki-platform/sdk-discovery`，不引入 `download`，不下载或安装编译器，缺失时直接报错而不回退到 LLVM。`Tool::Native` 无独立归档缓存（`cache` 与 `cached` 均为 `None`）。
 - `run()` 汇总成功结果，`run_each` 每项成功就通知，准备或回调失败即停止。用 `Prepared.path` 获取工具入口、原生安装根或系统原生 C 编译器路径。记录 `cached` 和 `elapsed` 区分本地复用与准备时间；`Miri` 与 `Tool::Native` 的 `cached` 为 `None`。调用方负责限制可信缓存来源、写入权限和精确命中跳过上传，必要时给键追加镜像或 ABI 标识。安装标记与文件检查无法验证不可信缓存。
 - `MiriHome::Isolated.run(project, mode, &spec)` 使用独立的 `.toolchain/miri/rustup`，仅归档这个目录。`.toolchain/miri/sysroot` 和 `target/miri-isolated` 在执行时生成。若组件清单完整但源码或入口残缺，准备失败，须更换损坏的缓存。共享模式沿用用户工具链，不导出缓存。

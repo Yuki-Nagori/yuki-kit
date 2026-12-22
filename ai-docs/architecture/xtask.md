@@ -37,6 +37,6 @@ cargo run --locked -p xtask --features native -- native --kind clang-cl
 cargo run --locked -p xtask --features native -- native --json
 ```
 
-[每周诊断](../../.github/workflows/weekly.yml)定时运行三平台全量质量检查。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 使用替身命令和本地夹具。
+[每周诊断](../../.github/workflows/weekly.yml)定时运行三平台全量质量检查。定时任务另在三平台安装固定 LLVM 与 Qt，复查暖缓存，编译并链接最小 QML 工程，通过共享命令运行格式、静态检查和 CTest。Linux 和 macOS 另用固定 Clang 验证头文件变更与时间宏的缓存失效。手动选择 `native-assets` 时只运行这组实测。PR 对制品安装使用夹具测试，系统原生工具链执行真实构建。Windows CI 优先使用 PATH 或 VS 内置的 Clang 22 及以上版本，缺少兼容版本时由工作流准备锁定的 LLVM。原生探测 API 仍只查本机。
 
 LLVM tar.xz 默认用 `tar`，Windows NSIS 归档需要 7-Zip 提取载荷。Qt 归档默认用 `cmake -E tar`。用 `--extractor <路径>` 显式指定同类解包器。
