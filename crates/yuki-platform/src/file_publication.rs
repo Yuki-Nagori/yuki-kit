@@ -102,8 +102,9 @@ struct Publication {
 ///
 /// 原子性依赖源与目标位于同一文件系统且平台原语可用；Linux/macOS
 /// 在不支持原子无覆盖重命名时退回硬链接。成功后源文件可能仍存在，
-/// 调用方负责清理；失败时源文件保持不变。Windows 路径含嵌入 NUL 时
-/// 返回 `InvalidInput`，因为该路径不能通过 Win32 UTF-16 接口表达。
+/// 调用方负责清理；失败时源文件保持不变。Windows 会将非 verbatim、非设备
+/// 命名空间路径转为绝对扩展长度路径（`\\?\` / `\\?\UNC\`）以避开 `MAX_PATH` 限制；
+/// 路径含嵌入 NUL 时返回 `InvalidInput`，因为该路径不能通过 Win32 UTF-16 接口表达。
 pub fn publish_without_replace(source: &Path, target: &Path) -> std::io::Result<()> {
     platform::publish_without_replace(source, target).map(|_| ())
 }
@@ -140,16 +141,63 @@ mod platform {
     use std::path::Path;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
-    fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
-        let mut units = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const DEVICE_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'.' as u16, b'\\' as u16];
+    const VERBATIM_UNC_PREFIX: [u16; 8] = [
+        b'\\' as u16,
+        b'\\' as u16,
+        b'?' as u16,
+        b'\\' as u16,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        b'\\' as u16,
+    ];
+
+    fn ensure_no_nul(units: &[u16]) -> std::io::Result<()> {
         if units.contains(&0) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "path contains NUL",
             ));
         }
-        units.push(0);
-        Ok(units)
+        Ok(())
+    }
+
+    fn is_verbatim_or_device(units: &[u16]) -> bool {
+        units.starts_with(&VERBATIM_PREFIX) || units.starts_with(&DEVICE_PREFIX)
+    }
+
+    pub(super) fn to_verbatim_wide(units: &[u16]) -> std::io::Result<Vec<u16>> {
+        ensure_no_nul(units)?;
+        let (prefix, rest): (&[u16], &[u16]) = if is_verbatim_or_device(units) {
+            (&[], units)
+        } else if units.starts_with(&VERBATIM_PREFIX[..2]) {
+            // \\server\share\... -> \\?\UNC\server\share\...
+            (&VERBATIM_UNC_PREFIX, &units[2..])
+        } else {
+            (&VERBATIM_PREFIX, units)
+        };
+        let mut result = Vec::with_capacity(prefix.len() + rest.len() + 1);
+        result.extend_from_slice(prefix);
+        result.extend_from_slice(rest);
+        result.push(0);
+        Ok(result)
+    }
+
+    fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+        let raw = path.as_os_str().encode_wide().collect::<Vec<_>>();
+        ensure_no_nul(&raw)?;
+        if is_verbatim_or_device(&raw) {
+            let mut units = raw;
+            units.push(0);
+            return Ok(units);
+        }
+        // std::path::absolute 经 GetFullPathNameW 解析相对路径、`/`、`.` 和 `..`，
+        // 避免拼接 `\\?\` 后关闭 Win32 路径规范化。
+        let absolute = std::path::absolute(path)?;
+        let units = absolute.as_os_str().encode_wide().collect::<Vec<_>>();
+        to_verbatim_wide(&units)
     }
 
     pub(super) fn publish_without_replace(
@@ -351,6 +399,86 @@ mod tests {
             std::io::ErrorKind::InvalidInput
         );
         assert_eq!(std::fs::read(&source)?, b"new");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalizes_windows_paths_to_verbatim_utf16() -> std::io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let encode = |text: &str| std::ffi::OsStr::new(text).encode_wide().collect::<Vec<_>>();
+        let decode = |units: &[u16]| {
+            assert_eq!(units.last(), Some(&0));
+            String::from_utf16(&units[..units.len() - 1]).expect("valid UTF-16")
+        };
+
+        assert_eq!(
+            decode(&platform::to_verbatim_wide(&encode(r"C:\dir\file"))?),
+            r"\\?\C:\dir\file"
+        );
+        assert_eq!(
+            decode(&platform::to_verbatim_wide(&encode(
+                r"\\server\share\dir\file"
+            ))?),
+            r"\\?\UNC\server\share\dir\file"
+        );
+        assert_eq!(
+            decode(&platform::to_verbatim_wide(&encode(r"\\?\C:\dir\file"))?),
+            r"\\?\C:\dir\file"
+        );
+        assert_eq!(
+            decode(&platform::to_verbatim_wide(&encode(
+                r"\\?\UNC\server\share\dir\file"
+            ))?),
+            r"\\?\UNC\server\share\dir\file"
+        );
+        assert_eq!(
+            decode(&platform::to_verbatim_wide(&encode(r"\\.\pipe\yuki"))?),
+            r"\\.\pipe\yuki"
+        );
+        assert_eq!(
+            platform::to_verbatim_wide(&[b'a' as u16, 0, b'b' as u16])
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publishes_without_replace_beyond_max_path() -> std::io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let fixture = Staging::temporary()?;
+        let segment = "a".repeat(167);
+        let dir = fixture.path().join("missing").join(&segment);
+        fs::create_dir_all(&dir)?;
+        let source = dir.join(format!("{segment}.tmp"));
+        let source2 = dir.join(format!("{segment}.tmp2"));
+        let target = dir.join(format!("{segment}.panta.import-recovery.json"));
+        let staged_target = dir.join(format!("{segment}.staged.json"));
+
+        assert!(source.as_os_str().encode_wide().count() > 260);
+        assert!(target.as_os_str().encode_wide().count() > 260);
+
+        fs::write(&source, b"first")?;
+        fs::write(&source2, b"second")?;
+        publish_without_replace(&source, &target)?;
+        assert_eq!(fs::read(&target)?, b"first");
+        assert_eq!(
+            publish_without_replace(&source2, &target)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&target)?, b"first");
+        assert_eq!(fs::read(&source2)?, b"second");
+
+        StagedFile::prepare(&staged_target, |writer| writer.write_all(b"staged"))?
+            .commit(PublishMode::NoReplace)?;
+        assert_eq!(fs::read(&staged_target)?, b"staged");
         Ok(())
     }
 }
