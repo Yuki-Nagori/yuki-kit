@@ -1,0 +1,105 @@
+name: Cache a single or multi-path artifact
+description: 通用路径恢复与 main 受控保存（统一 actions/cache@v6 与精确命中跳过上传）
+inputs:
+  key:
+    description: 精确缓存主键
+    required: true
+  path:
+    description: 需缓存的目录或文件（支持多行）
+    required: true
+  restore-keys:
+    description: 可选前缀回退键（多行）
+    default: ""
+  mode:
+    description: restore 或 save
+    default: restore
+  cache-hit:
+    description: restore 返回的精确命中状态；为 true 时跳过 save
+    default: "false"
+  ready:
+    description: save 前的就绪开关；为 false 时跳过保存
+    default: "true"
+outputs:
+  cache-hit:
+    description: 是否精确命中缓存
+    value: ${{ steps.restore.outputs.cache-hit }}
+  cache-primary-key:
+    description: 缓存主键
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - id: config
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        KEY: ${{ inputs.key }}
+        PATHS: ${{ inputs.path }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+        READY: ${{ inputs.ready }}
+      run: |
+        set -euo pipefail
+        [[ "$MODE" == restore || "$MODE" == save ]] || { echo 'Invalid cache mode' >&2; exit 1; }
+        trimmed_key="${KEY#"${KEY%%[![:space:]]*}"}"
+        trimmed_key="${trimmed_key%"${trimmed_key##*[![:space:]]}"}"
+        [[ -n "$trimmed_key" && "$KEY" != *$'\n'* && "$KEY" != *$'\r'* && "$KEY" != *,* ]] || { echo 'Invalid cache key' >&2; exit 1; }
+        [[ "$CACHE_HIT" =~ ^(true|false)?$ ]] || { echo 'Invalid cache-hit' >&2; exit 1; }
+        [[ "$READY" =~ ^(true|false)$ ]] || { echo 'Invalid ready flag' >&2; exit 1; }
+        publish=false
+        if [[ "$MODE" == save && "$CACHE_HIT" != true && "$READY" == true && "$GITHUB_REF" == refs/heads/main ]]; then
+          case "$GITHUB_EVENT_NAME" in
+            push|schedule|workflow_dispatch)
+              # 至少存在一个非排除路径时才尝试上传；支持 ~/、~\ 与 glob 模式，兼容 macOS Bash 3.2。
+              shopt -s nullglob dotglob
+              has_globstar=false
+              if shopt -s globstar 2>/dev/null; then
+                has_globstar=true
+              fi
+              while IFS= read -r entry; do
+                entry="${entry%$'\r'}"
+                entry="${entry#"${entry%%[![:space:]]*}"}"
+                entry="${entry%"${entry##*[![:space:]]}"}"
+                [[ -z "$entry" || "$entry" == '!'* ]] && continue
+                if [[ "$entry" == '~' ]]; then
+                  entry="$HOME"
+                elif [[ "$entry" == '~/'* || "$entry" == '~\'* ]]; then
+                  entry="$HOME/${entry:2}"
+                fi
+                if [[ "$entry" == *[\*\?\[]* ]]; then
+                  if [[ "$has_globstar" != true && "$entry" == *'**'* ]]; then
+                    publish=true
+                    break
+                  fi
+                  saved_ifs="$IFS"
+                  IFS=''
+                  # shellcheck disable=SC2206
+                  matches=($entry)
+                  IFS="$saved_ifs"
+                  if (( ${#matches[@]} > 0 )); then
+                    publish=true
+                    break
+                  fi
+                elif [[ -e "$entry" ]]; then
+                  publish=true
+                  break
+                fi
+              done <<< "$PATHS"
+              ;;
+          esac
+        fi
+        echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+
+    - if: steps.config.outputs.publish == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}

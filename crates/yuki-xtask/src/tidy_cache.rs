@@ -24,7 +24,12 @@ impl TidyCache {
     /// 检查选项、环境差异、外部配置与可独立更新的运行时依赖纳入 policy。
     /// 不支持 clang-cl。无法读取工具或创建目录时返回 None，记录写入失败不影响检查结果。
     pub fn new(directory: &Path, tool: &Path, compiler: &Path, policy: &[u8]) -> Option<Self> {
+        let is_clang_cl = compiler
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("clang-cl"));
         if cfg!(windows)
+            || is_clang_cl
             || !tool.is_absolute()
             || !compiler.is_absolute()
             || std::env::var_os("CCC_OVERRIDE_OPTIONS").is_some()
@@ -135,8 +140,9 @@ fn preprocess_args(entry: &CompileCommand, compiler: &Path) -> Option<Vec<String
     let mut saw_source = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-c" => (),
-            "-o" => {
+            // 剥离只影响目标或依赖文件输出的编译开关，确保预处理只读且兼容 CMake+Ninja。
+            "-c" | "-MD" | "-MMD" | "-MP" | "-MG" => (),
+            "-o" | "-MF" | "-MT" | "-MQ" => {
                 // 驱动先展开响应文件，再解析输出参数。
                 if args.next()?.starts_with(['-', '@']) {
                     return None;
@@ -151,31 +157,47 @@ fn preprocess_args(entry: &CompileCommand, compiler: &Path) -> Option<Vec<String
                 result.extend([arg, value]);
             }
             "-g"
-            | "-Wall"
-            | "-Wextra"
-            | "-Wpedantic"
-            | "-Werror"
             | "-nostdinc++"
             | "-fPIC"
             | "-fPIE"
             | "-fdata-sections"
             | "-ffunction-sections"
             | "-fobjc-arc"
+            | "-fobjc-exceptions"
+            | "-fexceptions"
+            | "-fno-exceptions"
+            | "-frtti"
+            | "-fno-rtti"
+            | "-fvisibility-inlines-hidden"
+            | "-fcolor-diagnostics"
+            | "-fstrict-aliasing"
+            | "-fno-strict-aliasing"
+            | "-fomit-frame-pointer"
+            | "-fno-omit-frame-pointer"
             | "-pthread" => result.push(arg),
-            _ if [
-                "-I",
-                "-F",
-                "-D",
-                "-U",
-                "-O",
-                "-std=",
-                "-isystem",
-                "--target=",
-                "-mmacosx-version-min=",
-                "-Wno-",
-            ]
-            .iter()
-            .any(|p| arg.starts_with(p)) =>
+            _ if !arg.starts_with("-Wp,")
+                && !arg.starts_with("-Wa,")
+                && !arg.starts_with("-Wl,")
+                && [
+                    "-I",
+                    "-F",
+                    "-D",
+                    "-U",
+                    "-O",
+                    "-std=",
+                    "-isystem",
+                    "--target=",
+                    "-mmacosx-version-min=",
+                    "-stdlib=",
+                    "-fvisibility=",
+                    "-fdiagnostics-color",
+                    "-fstack-protector",
+                    "-march=",
+                    "-mtune=",
+                    "-W",
+                ]
+                .iter()
+                .any(|p| arg.starts_with(p)) =>
             {
                 result.push(arg)
             }
@@ -264,9 +286,67 @@ mod tests {
                 )
             );
         }
+        let mut ninja_entry = CompileCommand {
+            directory: "/build".into(),
+            file: "a b.cpp".into(),
+            arguments: Some(
+                [
+                    "clang++",
+                    "-std=c++20",
+                    "-fvisibility=hidden",
+                    "-fvisibility-inlines-hidden",
+                    "-Wshadow",
+                    "-MD",
+                    "-MMD",
+                    "-MT",
+                    "CMakeFiles/app.dir/a b.cpp.o",
+                    "-MQ",
+                    "CMakeFiles/app.dir/a b.cpp.o",
+                    "-MF",
+                    "CMakeFiles/app.dir/a b.cpp.o.d",
+                    "-MP",
+                    "-MG",
+                    "-o",
+                    "CMakeFiles/app.dir/a b.cpp.o",
+                    "-c",
+                    "a b.cpp",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ),
+            output: None,
+            command: None,
+        };
+        assert_eq!(
+            preprocess_args(&ninja_entry, Path::new("clang++")),
+            Some(
+                [
+                    "-std=c++20",
+                    "-fvisibility=hidden",
+                    "-fvisibility-inlines-hidden",
+                    "-Wshadow",
+                    "a b.cpp",
+                    "-E",
+                ]
+                .map(String::from)
+                .to_vec()
+            )
+        );
+        ninja_entry.arguments = Some(
+            ["clang++", "-c", "a b.cpp", "-MF", "@dep.rsp"]
+                .map(String::from)
+                .to_vec(),
+        );
+        assert!(preprocess_args(&ninja_entry, Path::new("clang++")).is_none());
         for flag in [
             "@options",
-            "-MD",
+            "-w",
+            "-MFfoo.d",
+            "-MTfoo.o",
+            "-MQfoo.o",
+            "-Wp,-DSECRET=1",
+            "-Wa,--fatal-warnings",
+            "-Wl,--as-needed",
             "-ofoo.o",
             "-include-pch",
             "-Xclang",
@@ -383,6 +463,22 @@ mod tests {
         assert_ne!(initial, changed);
         fs::write(&header, "const char* clock_value = __TIME__;\n")?;
         assert!(cache.fingerprint(&entry).is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_clang_cl_on_unix() -> crate::Result {
+        let temp = Staging::create(&std::env::temp_dir(), "tidy-clang-cl")?;
+        let root = temp.path();
+        let tool = root.join("clang-tidy");
+        let clang_cl = root.join("clang-cl");
+        let clang_cl_exe = root.join("clang-cl.exe");
+        fs::write(&tool, "tool")?;
+        fs::write(&clang_cl, "compiler")?;
+        fs::write(&clang_cl_exe, "compiler")?;
+        assert!(TidyCache::new(&root.join("cache"), &tool, &clang_cl, b"test").is_none());
+        assert!(TidyCache::new(&root.join("cache"), &tool, &clang_cl_exe, b"test").is_none());
         Ok(())
     }
 }

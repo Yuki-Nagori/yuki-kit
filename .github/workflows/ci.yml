@@ -51,6 +51,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/project-toolchain
+      - uses: ./.github/actions/rust-deps-cache
+        with:
+          profile: ci-check
       - id: plan
         shell: bash
         env:
@@ -209,19 +212,17 @@ jobs:
       - id: nightly
         run: cargo provision --miri --cache-info >> "$GITHUB_OUTPUT"
       - id: restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/path-cache
         with:
           key: ${{ steps.nightly.outputs.key }}
           path: ${{ steps.nightly.outputs.path }}
       - run: cargo provision --miri
-      - if: >-
-          steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' &&
-          contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/path-cache
         with:
           key: ${{ steps.nightly.outputs.key }}
           path: ${{ steps.nightly.outputs.path }}
+          mode: save
+          cache-hit: ${{ steps.restore.outputs.cache-hit }}
       - name: Miri
         run: cargo ub-check --isolated ${{ github.event_name == 'pull_request' && !inputs.full-quality && '--quick' || '' }}
 
@@ -239,9 +240,11 @@ jobs:
       - uses: ./.github/actions/project-toolchain
       - run: 'cargo test --locked -p yuki-platform --features credentials --lib credentials::'
       - if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-apt-install
+        with:
+          packages: gnome-keyring dbus-daemon
+      - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gnome-keyring dbus-daemon
           dbus-run-session -- bash -eu -c '
             printf "%s" ephemeral | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked -p yuki-platform --features credentials --lib credentials::tests::temporary_system_entry -- --ignored --exact
@@ -270,9 +273,9 @@ jobs:
           profile: ci-native
       - name: Install GCC, CMake and Ninja (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc g++ cmake ninja-build
+        uses: ./.github/actions/linux-apt-install
+        with:
+          packages: gcc g++ cmake ninja-build
       - name: Ensure CMake and Ninja (macOS)
         if: runner.os == 'macOS'
         shell: bash

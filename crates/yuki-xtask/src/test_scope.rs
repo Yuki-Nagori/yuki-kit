@@ -360,6 +360,60 @@ pub fn collect_changed_paths(project: &Project, base: Option<&str>) -> Result<Ve
     collect_with(project, base, command::output)
 }
 
+/// 收集两个已提交对象（`base` 与 `head`）之间的变更路径，按 NUL 字节安全分割。
+///
+/// 适用于 CI 中对比 `pull_request.base.sha..HEAD` 或 `push.before..HEAD`。
+///
+/// # Errors
+/// 任一 ref 无效或 Git 命令失败时返回错误。非 UTF-8 路径会以 [`NON_UTF8_PATH`]
+/// 表示，供调用方保守选择全范围。
+pub fn collect_diff_paths(project: &Project, base: &str, head: &str) -> Result<Vec<String>> {
+    collect_diff_with(project, base, head, command::output)
+}
+
+fn collect_diff_with(
+    project: &Project,
+    base: &str,
+    head: &str,
+    mut output: impl FnMut(&mut Command) -> Result<Output>,
+) -> Result<Vec<String>> {
+    let base_tree = resolve_tree_ref(project, base, &mut output)?;
+    let head_tree = resolve_tree_ref(project, head, &mut output)?;
+    let diff = output(project.command("git").args([
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        &base_tree,
+        &head_tree,
+        "--",
+    ]))?;
+    let paths: BTreeSet<String> = parse_git_paths(&diff.stdout).map(str::to_owned).collect();
+    Ok(paths.into_iter().collect())
+}
+
+fn resolve_tree_ref(
+    project: &Project,
+    reference: &str,
+    output: &mut impl FnMut(&mut Command) -> Result<Output>,
+) -> Result<String> {
+    if reference.is_empty() || reference.starts_with(['-', '^']) {
+        return Err(format!("无效的 Git ref：{reference:?}").into());
+    }
+    let spec = format!("{reference}^{{tree}}");
+    let revision =
+        output(
+            project
+                .command("git")
+                .args(["rev-parse", "--verify", "--end-of-options", &spec]),
+        )?;
+    let oid = std::str::from_utf8(&revision.stdout)?.trim_end();
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("Git ref 未解析为有效树对象：{reference:?} -> {oid:?}").into());
+    }
+    Ok(oid.to_owned())
+}
+
 fn collect_with(
     project: &Project,
     base: Option<&str>,
@@ -1164,6 +1218,104 @@ mod tests {
             r#"["a\n\""]"#
         );
         assert!(plan.write_github_outputs(&mut [0_u8; 4][..]).is_err());
+        Ok(())
+    }
+
+    // 启动真实 git 子进程验证两提交 diff；纯路径解析与规划仍在 Miri 下运行。
+    #[cfg(not(miri))]
+    #[test]
+    fn collect_diff_paths_returns_commit_range_changes_and_rejects_invalid_refs() -> crate::Result {
+        use crate::{command, paths::Project, tools::Staging};
+        use std::fs;
+
+        let fixture = Staging::create(&std::env::temp_dir(), "collect-diff-paths")?;
+        #[cfg(unix)]
+        let root = fixture.path().canonicalize()?;
+        #[cfg(not(unix))]
+        let root = fixture.path().to_path_buf();
+        let run = |cmd: &mut std::process::Command| {
+            for key in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+            ] {
+                cmd.env_remove(key);
+            }
+            command::output(cmd)
+        };
+        let project = Project::from_root(root.clone())?;
+        run(project.command("git").args(["init", "-q"]))?;
+        fs::write(root.join("kept.txt"), "v1\n")?;
+        fs::write(root.join("removed.txt"), "bye\n")?;
+        fs::write(root.join("rename-src.txt"), "identical content\n")?;
+        run(project.command("git").args([
+            "add",
+            "-f",
+            "kept.txt",
+            "removed.txt",
+            "rename-src.txt",
+        ]))?;
+        let base = std::str::from_utf8(&run(project.command("git").arg("write-tree"))?.stdout)?
+            .trim()
+            .to_owned();
+
+        fs::write(root.join("kept.txt"), "v2\n")?;
+        fs::remove_file(root.join("removed.txt"))?;
+        fs::rename(root.join("rename-src.txt"), root.join("rename-dst.txt"))?;
+        fs::create_dir(root.join("sub dir"))?;
+        fs::write(root.join("sub dir/added.rs"), "pub fn f() {}\n")?;
+        run(project.command("git").args(["add", "-A"]))?;
+        let head = std::str::from_utf8(&run(project.command("git").arg("write-tree"))?.stdout)?
+            .trim()
+            .to_owned();
+
+        assert_eq!(
+            super::collect_diff_with(&project, &base, &head, run)?,
+            vec![
+                "kept.txt",
+                "removed.txt",
+                "rename-dst.txt",
+                "rename-src.txt",
+                "sub dir/added.rs",
+            ]
+        );
+        assert!(super::collect_diff_with(&project, &head, &head, run)?.is_empty());
+        for bad in [
+            "--all",
+            "",
+            "^HEAD",
+            &format!("^{base}"),
+            &format!("{base}..{head}"),
+            "0000000000000000000000000000000000000000",
+        ] {
+            assert!(
+                super::collect_diff_with(&project, bad, &head, run).is_err(),
+                "invalid base accepted: {bad}"
+            );
+            assert!(
+                super::collect_diff_with(&project, &base, bad, run).is_err(),
+                "invalid head accepted: {bad}"
+            );
+        }
+        // 非 UTF-8 NUL 路径必须映射为 NON_UTF8_PATH。
+        let mut call = 0usize;
+        let fake_oid = "a".repeat(40);
+        let non_utf8 = super::collect_diff_with(&project, "base", "head", |_| {
+            call += 1;
+            let stdout = if call <= 2 {
+                format!("{fake_oid}\n").into_bytes()
+            } else {
+                b"valid.rs\0bad-\xff.rs\0".to_vec()
+            };
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::default(),
+                stdout,
+                stderr: Vec::new(),
+            })
+        })?;
+        assert_eq!(non_utf8, vec![NON_UTF8_PATH, "valid.rs"]);
         Ok(())
     }
 
