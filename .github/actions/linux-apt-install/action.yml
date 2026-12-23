@@ -1,0 +1,49 @@
+# Ubuntu 包下载统一处理短暂网络故障；dpkg 安装阶段不使用硬杀超时。
+name: Install Ubuntu packages
+description: 使用有界重试下载 Ubuntu 宿主包并离线安装
+inputs:
+  packages:
+    description: 以空白分隔的 Ubuntu 包名（支持空格或多行）
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGE_LIST: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" != Linux ]]; then
+          echo 'linux-apt-install is only supported on Linux runners' >&2
+          exit 1
+        fi
+        packages=()
+        while IFS= read -r token; do
+          [[ -n "$token" ]] || continue
+          if [[ ! "$token" =~ ^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?(=[A-Za-z0-9.+:~-]+)?$ ]]; then
+            echo "Invalid Debian package specifier: $token" >&2
+            exit 1
+          fi
+          packages+=("$token")
+        done < <(printf '%s\n' "$PACKAGE_LIST" | tr ' \t\r' '\n')
+        (( ${#packages[@]} > 0 )) || { echo 'Expected at least one apt package' >&2; exit 1; }
+        apt_options=(
+          -o Acquire::Retries=3
+          -o Acquire::http::Timeout=20
+          -o Acquire::https::Timeout=20
+        )
+        for attempt in 1 2 3; do
+          if sudo timeout --signal=TERM --kill-after=10s 90s apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update \
+            && sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" install --download-only -y --no-install-recommends -- "${packages[@]}"; then
+            break
+          fi
+          if [[ "$attempt" -eq 3 ]]; then
+            exit 1
+          fi
+          backoff_seconds=$((30 * (2 ** (attempt - 1))))
+          jitter_seconds=$((RANDOM % 16))
+          delay_seconds=$((backoff_seconds + jitter_seconds))
+          echo "apt-get 下载失败，${delay_seconds} 秒后刷新索引并重试（${attempt}/3）" >&2
+          sleep "$delay_seconds"
+        done
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-download --no-install-recommends -- "${packages[@]}"

@@ -29,6 +29,20 @@ pub const LLVM_COV: CargoTool = CargoTool {
     version: "0.9.1",
 };
 
+/// 锁定的 `cargo-machete` 工具规格。
+pub const CARGO_MACHETE: CargoTool = CargoTool {
+    crate_name: "cargo-machete",
+    binary_name: "cargo-machete",
+    version: "0.9.2",
+};
+
+/// 锁定的 `cargo-nextest` 工具规格。
+pub const CARGO_NEXTEST: CargoTool = CargoTool {
+    crate_name: "cargo-nextest",
+    binary_name: "cargo-nextest",
+    version: "0.9.152",
+};
+
 const LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
 const COMPLETE_MARKER: &str = ".complete";

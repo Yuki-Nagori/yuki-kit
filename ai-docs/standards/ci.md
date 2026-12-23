@@ -19,5 +19,8 @@
 | Action | 契约 |
 | --- | --- |
 | [project-toolchain](../../.github/actions/project-toolchain/action.yml) | 恢复 Cargo 下载并安装调用仓锁定的最小工具链。components 可传逗号列表或 all。compiler-cache 默认关闭。独立管理下载时传 restore-downloads=false。 |
-| [rust-deps-cache](../../.github/actions/rust-deps-cache/action.yml) | 按 profile 恢复第三方编译结果。保存用 mode=save 并回传 cache-hit，先清理工作区包。每个宿主只由 check 保存下载，传 save-downloads=true 和工具链步骤的 download-cache-hit 作为 downloads-hit。ci-lint 和 ci-test 仅由全量矩阵的 yuki-xtask 实例保存。 |
-| [cargo-tool-cache](../../.github/actions/cargo-tool-cache/action.yml) | 按 tool 独立缓存安装成品。使用 kit 托管版本，或由消费者同时指定 lock-file 和 version-constant。保存时传 mode=save 和恢复步骤的 cache-hit。 |
+| [rust-deps-cache](../../.github/actions/rust-deps-cache/action.yml) | 按 profile 与 `cargo-profile`（`debug`/`release`）恢复第三方编译结果并自动补齐 `target/CACHEDIR.TAG`。锁文件哈希覆盖 `rust-toolchain.toml`、根清单、`crates/*/Cargo.toml`、`tests/Cargo.toml`、`Cargo.lock` 与 `.cargo/config.toml`。`restore-fallback=auto` 仅在 `pull_request` 开启前缀回退，`main` 发布保持干净。保存用 mode=save 并回传 cache-hit，先清理工作区包。每个宿主只由 check 保存下载，传 save-downloads=true 和工具链步骤的 download-cache-hit 作为 downloads-hit。 |
+| [cargo-tool-cache](../../.github/actions/cargo-tool-cache/action.yml) | 按 tool 独立缓存安装成品。使用 kit 托管版本（含 `cargo-deny`、`cargo-llvm-cov`、`cargo-machete`、`cargo-nextest`），或由消费者同时指定 lock-file 和 version-constant。保存时传 mode=save 和恢复步骤的 cache-hit。 |
+| [path-cache](../../.github/actions/path-cache/action.yml) | 基于 `actions/cache@v6` 的通用单/多路径缓存：支持精确键、`restore-keys`、`ready` 门控与 `main` 精确命中跳过上传，用于 Miri、独立工具资产与分析结果缓存。 |
+| [compiler-cache](../../.github/actions/compiler-cache/action.yml) | 基于 `ccache` 与内容哈希主键（`toolchain-hash` + `sources-hash`）的 C/C++/ObjC++ 编译缓存，自动导出 `CCACHE_*` 与 `CMAKE_*_COMPILER_LAUNCHER=ccache`；源码未变时精确命中零上传，避免时间戳键耗尽 10 GB 配额。 |
+| [linux-apt-install](../../.github/actions/linux-apt-install/action.yml) | Ubuntu 宿主包安装：带指数退避与抖动重试的 `--download-only` 下载和离线 `--no-download` 安装，避免短暂镜像波动导致 CI 失败。 |

@@ -1,12 +1,18 @@
 name: Cache Rust dependencies
-description: 按 profile 缓存第三方编译产物，可选发布共享 Cargo 下载
+description: 按 profile 与 Cargo profile 缓存第三方编译产物，可选发布共享 Cargo 下载
 inputs:
   profile:
     description: 第三方编译缓存隔离键，留空时跳过编译缓存
     default: ""
+  cargo-profile:
+    description: Cargo 构建目录名（debug 或 release）
+    default: debug
   mode:
     description: restore 或 save
     default: restore
+  restore-fallback:
+    description: 精确未命中时是否允许前缀回退（auto 表示仅 pull_request 启用，避免 main 缓存堆积旧版本依赖）
+    default: auto
   save-downloads:
     description: 由同一宿主的一个作业负责保存共享 Cargo 下载
     default: "false"
@@ -31,19 +37,30 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         PROFILE: ${{ inputs.profile }}
+        CARGO_PROFILE: ${{ inputs.cargo-profile }}
+        RESTORE_FALLBACK: ${{ inputs.restore-fallback }}
         SAVE_DOWNLOADS: ${{ inputs.save-downloads }}
         CACHE_HIT: ${{ inputs.cache-hit }}
         DOWNLOADS_HIT: ${{ inputs.downloads-hit }}
-        BUILD_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'crates/*/Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+        BUILD_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'crates/*/Cargo.toml', 'tests/Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
       run: |
         set -euo pipefail
         [[ "$MODE" == restore || "$MODE" == save ]] || { echo 'Invalid cache mode' >&2; exit 1; }
         [[ "$PROFILE" =~ ^[A-Za-z0-9._-]*$ ]] || { echo 'Invalid cache profile' >&2; exit 1; }
+        [[ "$CARGO_PROFILE" == debug || "$CARGO_PROFILE" == release ]] || { echo 'Invalid cargo-profile (expected debug or release)' >&2; exit 1; }
+        [[ "$RESTORE_FALLBACK" == auto || "$RESTORE_FALLBACK" == true || "$RESTORE_FALLBACK" == false ]] || { echo 'Invalid restore-fallback' >&2; exit 1; }
         [[ "$SAVE_DOWNLOADS" =~ ^(true|false)$ ]] || { echo 'Invalid save-downloads' >&2; exit 1; }
         for hit in "$CACHE_HIT" "$DOWNLOADS_HIT"; do
           [[ "$hit" =~ ^(true|false)?$ ]] || { echo 'Invalid cache hit' >&2; exit 1; }
         done
-        echo "key=rust-deps-v1-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$BUILD_HASH" >> "$GITHUB_OUTPUT"
+        [[ -n "$BUILD_HASH" ]] || { echo 'Missing Rust workspace lock/manifest files for BUILD_HASH' >&2; exit 1; }
+        prefix="rust-deps-v2-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$CARGO_PROFILE-"
+        echo "key=${prefix}${BUILD_HASH}" >> "$GITHUB_OUTPUT"
+        if [[ "$RESTORE_FALLBACK" == true || ( "$RESTORE_FALLBACK" == auto && "$GITHUB_EVENT_NAME" == pull_request ) ]]; then
+          echo "restore-keys=${prefix}" >> "$GITHUB_OUTPUT"
+        else
+          echo "restore-keys=" >> "$GITHUB_OUTPUT"
+        fi
         if [[ "$MODE" == save && "$GITHUB_REF" == refs/heads/main ]]; then
           case "$GITHUB_EVENT_NAME" in
             push|schedule|workflow_dispatch) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
@@ -55,16 +72,27 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          target/debug/.fingerprint
-          target/debug/build
-          target/debug/deps
+          target/${{ inputs.cargo-profile }}/.fingerprint
+          target/${{ inputs.cargo-profile }}/build
+          target/${{ inputs.cargo-profile }}/deps
         key: ${{ steps.config.outputs.key }}
+        restore-keys: ${{ steps.config.outputs.restore-keys }}
+
+    - name: Ensure Cargo CACHEDIR.TAG exists when target cache restored
+      if: inputs.mode == 'restore' && inputs.profile != ''
+      shell: bash
+      run: |
+        if [[ -d target && ! -f target/CACHEDIR.TAG ]]; then
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > target/CACHEDIR.TAG
+        fi
 
     - name: Remove workspace artifacts before publishing
       id: prepare
       if: steps.config.outputs.publish == 'true' && inputs.profile != '' && inputs.cache-hit != 'true'
       continue-on-error: true
       shell: bash
+      env:
+        CARGO_PROFILE: ${{ inputs.cargo-profile }}
       run: |
         set -euo pipefail
         packages="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[].name')"
@@ -75,7 +103,11 @@ runs:
           package_args+=(--package "$package")
         done <<< "$packages"
         (( ${#package_args[@]} > 0 )) || exit 1
-        cargo clean --offline --locked "${package_args[@]}"
+        clean_args=(clean --offline --locked)
+        if [[ "$CARGO_PROFILE" == release ]]; then
+          clean_args+=(--release)
+        fi
+        cargo "${clean_args[@]}" "${package_args[@]}"
 
     # 不可变缓存遇到并发发布时，其他作业可继续使用先写入的副本。
     - name: Save dependency compilation cache on main
@@ -84,9 +116,9 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          target/debug/.fingerprint
-          target/debug/build
-          target/debug/deps
+          target/${{ inputs.cargo-profile }}/.fingerprint
+          target/${{ inputs.cargo-profile }}/build
+          target/${{ inputs.cargo-profile }}/deps
         key: ${{ steps.config.outputs.key }}
 
     - name: Save Cargo downloads on main

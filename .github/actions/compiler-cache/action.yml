@@ -1,0 +1,197 @@
+name: Cache C/C++ compiler outputs via ccache
+description: 配置内容键 ccache 并在 main 按内容变化受控保存（无时间戳键膨胀）
+inputs:
+  profile:
+    description: 缓存隔离键（如 ci-native、sanitize、coverage、release）
+    required: true
+  toolchain-hash:
+    description: 决定编译器、SDK 与构建策略的稳定哈希（用于隔离不兼容对象缓存）
+    required: true
+  sources-hash:
+    description: C/C++/头文件与 CMake 输入的内容哈希；未变化时精确命中并跳过保存
+    required: true
+  mode:
+    description: restore 或 save
+    default: restore
+  cache-hit:
+    description: restore 返回的精确命中状态；为 true 时跳过 save
+    default: "false"
+  max-size:
+    description: ccache 最大磁盘配额
+    default: "300M"
+  directory:
+    description: 显式 ccache 目录；留空时使用 runner 临时目录，避免污染 target/
+    default: ""
+  export-cmake-launcher:
+    description: 是否向后续步骤导出 CMAKE_{C,CXX,OBJCXX}_COMPILER_LAUNCHER=ccache
+    default: "true"
+outputs:
+  cache-hit:
+    description: 是否精确命中本次内容键
+    value: ${{ steps.restore.outputs.cache-hit }}
+  cache-primary-key:
+    description: 缓存主键
+    value: ${{ steps.config.outputs.key }}
+  directory:
+    description: 实际生效的 ccache 绝对目录
+    value: ${{ steps.config.outputs.directory }}
+runs:
+  using: composite
+  steps:
+    - id: config
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        PROFILE: ${{ inputs.profile }}
+        TOOLCHAIN_HASH: ${{ inputs.toolchain-hash }}
+        SOURCES_HASH: ${{ inputs.sources-hash }}
+        CACHE_HIT: ${{ inputs.cache-hit }}
+        MAX_SIZE: ${{ inputs.max-size }}
+        DIRECTORY: ${{ inputs.directory }}
+        EXPORT_LAUNCHER: ${{ inputs.export-cmake-launcher }}
+      run: |
+        set -euo pipefail
+        [[ "$MODE" == restore || "$MODE" == save ]] || { echo 'Invalid cache mode' >&2; exit 1; }
+        [[ "$PROFILE" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Invalid cache profile' >&2; exit 1; }
+        [[ "$TOOLCHAIN_HASH" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Invalid toolchain-hash' >&2; exit 1; }
+        [[ "$SOURCES_HASH" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Invalid sources-hash' >&2; exit 1; }
+        [[ "$CACHE_HIT" =~ ^(true|false)?$ ]] || { echo 'Invalid cache-hit' >&2; exit 1; }
+        [[ "$MAX_SIZE" =~ ^[0-9]+(\.[0-9]+)?([kKMGT]i?)?B?$ ]] || { echo 'Invalid max-size' >&2; exit 1; }
+        [[ "$EXPORT_LAUNCHER" =~ ^(true|false)$ ]] || { echo 'Invalid export-cmake-launcher' >&2; exit 1; }
+        dir="$DIRECTORY"
+        if [[ -z "$dir" ]]; then
+          dir="$RUNNER_TEMP/yuki-ccache-$PROFILE"
+        fi
+        [[ "$dir" != *$'\n'* && "$dir" != *$'\r'* && "$dir" != -* ]] || { echo 'Invalid ccache directory' >&2; exit 1; }
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          dir="$(cygpath -am -- "$dir")"
+        elif [[ "$dir" != /* ]]; then
+          dir="$PWD/$dir"
+        fi
+        prefix="ccache-v1-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-$TOOLCHAIN_HASH-"
+        key="${prefix}${SOURCES_HASH}"
+        publish=false
+        if [[ "$MODE" == save && "$CACHE_HIT" != true && "$GITHUB_REF" == refs/heads/main ]]; then
+          case "$GITHUB_EVENT_NAME" in
+            push|schedule|workflow_dispatch)
+              if command -v ccache >/dev/null 2>&1 && [[ -d "$dir" ]]; then
+                CCACHE_DIR="$dir" CCACHE_MAXSIZE="$MAX_SIZE" ccache --cleanup >/dev/null 2>&1 || true
+                cached_files="$(CCACHE_DIR="$dir" ccache --print-stats 2>/dev/null | tr -d '\r' | awk -F'\t' '$1 == "files_in_cache" { value = $2 } END { print value }' || true)"
+                if [[ "${cached_files:-0}" =~ ^[0-9]+$ ]] && (( cached_files > 0 )); then
+                  publish=true
+                fi
+              fi
+              ;;
+          esac
+        fi
+        {
+          echo "directory=$dir"
+          echo "prefix=$prefix"
+          echo "key=$key"
+          echo "publish=$publish"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Ensure ccache is installed
+      if: inputs.mode == 'restore'
+      shell: bash
+      run: |
+        set -euo pipefail
+        print_version() {
+          local output
+          output="$(ccache --version)"
+          printf '%s\n' "${output%%$'\n'*}"
+        }
+        if command -v ccache >/dev/null 2>&1; then
+          print_version
+          exit 0
+        fi
+        case "$RUNNER_OS" in
+          Linux)
+            apt_options=(
+              -o Acquire::Retries=3
+              -o Acquire::http::Timeout=20
+              -o Acquire::https::Timeout=20
+            )
+            for attempt in 1 2 3; do
+              if sudo timeout --signal=TERM --kill-after=10s 90s apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update \
+                && sudo timeout --signal=TERM --kill-after=10s 180s apt-get "${apt_options[@]}" install --download-only -y --no-install-recommends -- ccache; then
+                break
+              fi
+              [[ "$attempt" -lt 3 ]] || exit 1
+              sleep $((15 * attempt))
+            done
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-download --no-install-recommends -- ccache
+            ;;
+          macOS)
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
+            ;;
+          Windows)
+            choco install ccache --no-progress -y
+            ccache_bin=""
+            # 优先使用 Chocolatey 包内原生 ccache.exe，避免 shim 参数转义干扰 clang-cl，同时写入 GITHUB_PATH。
+            for candidate in /c/ProgramData/chocolatey/lib/ccache/tools/*/ccache.exe /c/ProgramData/chocolatey/lib/ccache/tools/ccache.exe /c/ProgramData/chocolatey/bin/ccache.exe; do
+              if [[ -x "$candidate" ]]; then
+                ccache_bin="$(dirname -- "$candidate")"
+                break
+              fi
+            done
+            [[ -n "$ccache_bin" ]] || { echo 'ccache.exe not found after choco install' >&2; exit 1; }
+            export PATH="$ccache_bin:$PATH"
+            cygpath -w -- "$ccache_bin" >> "$GITHUB_PATH"
+            ;;
+          *)
+            echo "Unsupported runner OS for ccache: $RUNNER_OS" >&2
+            exit 1
+            ;;
+        esac
+        print_version
+
+    - id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.config.outputs.directory }}
+        key: ${{ steps.config.outputs.key }}
+        restore-keys: ${{ steps.config.outputs.prefix }}
+
+    - name: Configure ccache environment
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        DIR: ${{ steps.config.outputs.directory }}
+        MAX_SIZE: ${{ inputs.max-size }}
+        EXPORT_LAUNCHER: ${{ inputs.export-cmake-launcher }}
+      run: |
+        set -euo pipefail
+        mkdir -p -- "$DIR"
+        {
+          echo "CCACHE_DIR=$DIR"
+          echo "CCACHE_MAXSIZE=$MAX_SIZE"
+          echo 'CCACHE_COMPILERCHECK=content'
+          echo 'CCACHE_COMPRESSION=true'
+          if [[ "$EXPORT_LAUNCHER" == true ]]; then
+            echo 'CMAKE_C_COMPILER_LAUNCHER=ccache'
+            echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache'
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              echo 'CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache'
+            fi
+          fi
+        } >> "$GITHUB_ENV"
+        CCACHE_DIR="$DIR" CCACHE_MAXSIZE="$MAX_SIZE" ccache --zero-stats
+
+    - name: Report ccache statistics
+      if: inputs.mode == 'save'
+      shell: bash
+      env:
+        DIR: ${{ steps.config.outputs.directory }}
+      run: |
+        if command -v ccache >/dev/null 2>&1 && [[ -d "$DIR" ]]; then
+          CCACHE_DIR="$DIR" ccache --show-stats || true
+        fi
+
+    - if: steps.config.outputs.publish == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.config.outputs.directory }}
+        key: ${{ steps.config.outputs.key }}

@@ -48,9 +48,9 @@ jobs:
 
       - name: Install Linux Qt build dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl-dev libegl-dev libxkbcommon-dev
+        uses: ./.github/actions/linux-apt-install
+        with:
+          packages: libgl-dev libegl-dev libxkbcommon-dev
 
       - name: Install cold and verify warm cache
         shell: bash

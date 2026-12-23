@@ -14,7 +14,7 @@
 
 `test_scope::with_prepared_changes` 在一次调用中收集 Git 路径、读取一次 `cargo metadata --locked --all-features`，将 `PreparedChanges` 借给各选择器。已有这些输入时可直接用 `PreparedChanges::new`。分层检查可借用同一份成员和解析图。`PathIndex::owners` 分别返回精确匹配 target 的全部包名和最深目录所属包名，选测按原规则合并，其他调用方自行决定优先级。下次调用重新采集。
 
-Git 变更路径用 `test_scope::parse_git_paths` 分隔 NUL 字节。非 UTF-8 条目映射为 `NON_UTF8_PATH`，保留其他路径并触发全量选测。Git 命令失败仍返回错误。
+Git 变更路径用 `test_scope::parse_git_paths` 分隔 NUL 字节。非 UTF-8 条目映射为 `NON_UTF8_PATH`，保留其他路径并触发全量选测。Git 命令失败仍返回错误。CI 对比两个提交对象时可直接调用 `test_scope::collect_diff_paths(project, base, head)`。
 
 成员资格使用 Cargo 包 ID。本地声明依赖通过真实包名和路径匹配工作区成员。增量选测合并完整的锁定解析图，以包 ID 识别经 Cargo patch 解析成本地成员的依赖，保守覆盖 target、build、dev 与可选依赖。无法可靠解析元数据时返回带上下文的错误，由调用者决定中止或扩大范围，防止生成看似成功的空计划。
 
@@ -169,7 +169,7 @@ native.write_ci_plan(&policy, project, &paths, full, std::io::stdout().lock())?;
 
 `native_build::lock_build_tree` 互斥写入同一个可信构建目录。所有入口必须遵循同一协议，持锁期间保持目录和锁文件稳定。调用方在配置、生成和构建期间持有返回值，并在等待其他可能获取该锁的工具前释放。`bounded_jobs` 按调用方上限、可用 CPU 和请求值计算正整数，非法输入回退到 1。`command::parallel_jobs` 用于允许环境变量覆盖默认上限的外部调度，正整数覆盖值优先。并行资源、跨进程隔离与具体测试命令由消费方决定。
 
-可选 `tidy-cache` feature 启用 `tidy_cache::TidyCache`，复用 `download` 的 SHA-256 和锁定的 shlex 2.0.1（MIT 或 Apache-2.0）解析 POSIX 参数。仅适用于本地可信的 Clang 编译记录及无隐式驱动配置的固定 LLVM 安装。预处理器与检查工具须使用相同前端和资源，独立更新的运行时库要计入策略。调用方提供工具路径和包含检查选项、外部配置和环境差异的策略标识，确保扫描只读且使用相同的编译数据库和环境。工具或数据库更新后重新创建缓存实例。Windows、不可重放的选项和异常预处理均回退到实际检查。
+可选 `tidy-cache` feature 启用 `tidy_cache::TidyCache`，复用 `download` 的 SHA-256 和锁定的 shlex 2.0.1（MIT 或 Apache-2.0）解析 POSIX 参数。仅适用于本地可信的 Clang 编译记录及无隐式驱动配置的固定 LLVM 安装。预处理参数剥离仅产生目标/依赖文件输出的选项（`-c`、`-o`、`-MD`、`-MMD`、`-MP`、`-MG`、`-MF`、`-MT`、`-MQ`）以适配 CMake+Ninja 编译数据库，同时继续拒绝 `-Wp,` / `-Wa,` / `-Wl,`、响应文件、PCH 和插件参数。预处理器与检查工具须使用相同前端和资源，独立更新的运行时库要计入策略。调用方提供工具路径和包含检查选项、外部配置和环境差异的策略标识，确保扫描只读且使用相同的编译数据库和环境。工具或数据库更新后重新创建缓存实例。Windows、不可重放的选项和异常预处理均回退到实际检查。
 
 每个源路径只保留最近一次稳定成功的摘要。输入覆盖工具内容、策略、编译记录、源路径祖先的 .clang-tidy、保留包含及注释的重写结果和宏展开文本。源文件与生成头需在检查时保持稳定。缓存命中仍需执行预处理。输出异常、动态时钟宏诊断、记录缺失或损坏时重新检查。扫描失败原样返回，检查前后摘要不一致时不更新记录。记录不作为跨机器的可信验证证据。
 
