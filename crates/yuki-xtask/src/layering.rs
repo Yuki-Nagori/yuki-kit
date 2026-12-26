@@ -439,12 +439,12 @@ mod tests {
     fn cae_libraries_reject_optional_product_dependencies() -> Result<(), String> {
         let raw = json!({
             "workspace_members":["mesh"],
-            "packages":[{"id":"mesh","name":"cae-mesh","manifest_path":"/repo/cae-mesh/Cargo.toml",
+            "packages":[{"id":"mesh","name":"cae-sample","manifest_path":"/repo/cae-sample/Cargo.toml",
             "dependencies":[{"name":"echo-core","path":null,"kind":"build","optional":true}]}]
         });
         let policy = LayeringPolicy {
             layers: &[LayerSpec {
-                package: "cae-mesh",
+                package: "cae-sample",
                 rank: 1,
                 allowed: &[],
                 zero_required_dependencies: true,

@@ -14,7 +14,7 @@
 
 ## 下游隔离副本
 
-- Panta `6886c0b0644da5ef0c7bb404dba9a0cb093340ff` 的已提交锁文件使用 Jack-Lab `b2408d4499f50c7837583a19421bb0ba699a54a7`。旧源与本地 path 替换四库后分别运行 `cargo test --offline --locked -p panta-core --lib agent::tests`，各 11 项通过。只使用本地夹具和回环端点。保留独立的 cae-mesh。
+- 隔离副本分别使用原锁定源和本地替换的四库运行离线 Agent 测试，各 11 项通过。只使用本地夹具和回环端点。
 - Caret `42447bbf8cbf019272660fcbf2af14b31fedc1f5` 以包别名接入 platform 与 xtask。`cargo test --offline -p caret-xtask -p caret-build` 通过 82 + 31 项。此提交的 Cargo 清单未使用 Agent，无法据此判定 Agent 宿主兼容。
 - Aoidos 基线 `3f533369b355716f67163d22db8f3137b558adc5`。Historia、Echo 与 SDK 的调用点包括 host、spawn_background、metadata、test_scope 和 hooks。目录、文本、媒体及文件提交耐久性语义仍由原实现负责，尚未切换。
 - 本次未修改下游仓库。后续逐仓记录旧 rev、新 rev、锁文件、来源白名单、CI 和回滚提交。切换时核对 `cargo tree -d` 和 feature 图，回滚时 revert 对应接入提交并以原锁文件重跑验证。

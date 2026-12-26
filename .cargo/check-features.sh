@@ -19,7 +19,7 @@ if [[ ${1:-all} == all || ${1:-} == yuki-agent-providers ]]; then
 fi
 if [[ ${1:-all} == all || ${1:-} == yuki-platform ]]; then
   cargo test --locked -p yuki-platform --features file-publication,crash-reporting,sdk-discovery
-  check yuki-platform file-publication credentials crash-reporting sdk-discovery test-support
+  check yuki-platform process-lifecycle file-publication credentials crash-reporting sdk-discovery test-support
 fi
 if [[ ${1:-all} == all || ${1:-} == yuki-xtask ]]; then
   cargo test --locked -p yuki-xtask --features tidy-cache,native-test-scope

@@ -5,6 +5,49 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod direct;
+pub use direct::wait_child;
+
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod supervisor;
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub use supervisor::supervisor_main;
+
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[allow(unsafe_code)]
+mod unix;
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub use unix::{ManagedChild, spawn};
+
+#[cfg(all(feature = "process-lifecycle", windows))]
+#[allow(unsafe_code)]
+mod windows;
+#[cfg(all(feature = "process-lifecycle", windows))]
+pub use windows::{ManagedChild, spawn};
+
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(windows, target_os = "linux", target_os = "macos")
+))]
+mod output;
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(windows, target_os = "linux", target_os = "macos")
+))]
+pub use output::read_bounded;
+
 /// 启动由调用方负责停止和回收的后台子进程。Windows 下不创建控制台窗口。
 pub fn spawn_background(command: &mut Command) -> io::Result<Child> {
     #[cfg(windows)]
@@ -261,7 +304,7 @@ mod tests {
     }
 
     #[cfg(not(miri))]
-    fn fixture(mode: &str) -> io::Result<Command> {
+    pub(super) fn fixture(mode: &str) -> io::Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
         command
             .args(["--ignored", "--exact", "process::tests::process_fixture"])
@@ -347,7 +390,7 @@ mod tests {
     }
 
     #[cfg(all(unix, not(miri)))]
-    fn assert_reaped(pid: u32) -> io::Result<()> {
+    pub(super) fn assert_reaped(pid: u32) -> io::Result<()> {
         let status = Command::new("/bin/kill")
             .args(["-0", &pid.to_string()])
             .stderr(Stdio::null())
