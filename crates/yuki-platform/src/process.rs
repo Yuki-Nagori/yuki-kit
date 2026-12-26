@@ -12,6 +12,17 @@ pub use direct::wait_child;
     feature = "process-lifecycle",
     any(target_os = "linux", target_os = "macos")
 ))]
+mod supervisor;
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub use supervisor::supervisor_main;
+
+#[cfg(all(
+    feature = "process-lifecycle",
+    any(target_os = "linux", target_os = "macos")
+))]
 #[allow(unsafe_code)]
 mod unix;
 #[cfg(all(

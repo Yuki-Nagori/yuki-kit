@@ -1,6 +1,6 @@
 # 017 · 进程生命周期与有界输出
 
-- 状态：in_progress
+- 状态：done
 - 依赖：[016](016-rust-101.md)
 - 创建 / 更新：2026-12-27 / 2026-12-27
 
@@ -11,7 +11,7 @@
 ## 实施与验收
 
 - [x] 验证取消竞争、查询错误、清理失败及有界读取。
-- [ ] 在三平台验证创建隔离、宿主退出、根进程先退出、句柄继承与能力限制。
+- [x] 在三平台验证创建隔离、宿主退出、根进程先退出、句柄继承与能力限制。
 - [x] 核对依赖、覆盖率边界、文档及独立评审。
 
 ## 验证与评审
@@ -26,4 +26,6 @@
 - 终审 gpt-6.2-sol / medium 在前序 Unix 检查已覆盖的范围内发现两处时序遗漏。macOS 上已终止但未回收的组再次接收信号可返回 EPERM，另有创建期间发送组信号的竞争。改为等待创建确认并记录首次成功的组信号，新增启动后立即停止、等待输出 EOF 后重复清理的回归。组内其他成员并发派生仍可能逃过单次信号。同步澄清 CI 触发范围。
 - 终审补充检查在 macOS 复现了信号与组内派生竞争。现在用 `waitid(WNOWAIT)` 确认组首领退出，在保留组号时补发信号。保留首轮错误，首轮成功后补发遇到已空组或僵尸组的 ESRCH、EPERM 不重复报错，故无法据此确认变更权限的后代已退出。首轮修复的复核又发现启动确认超时会跳过补发，现按首次发信号是否成功决定补发，保留超时诊断。Windows 测试将全量继承与受控创建隔离，同时允许受控创建之间并发。
 - `cargo llvm-cov --locked -p yuki-platform --features process-lifecycle --summary-only`（0.9.1）报告行覆盖率 88.10%，监督程序仅 24.00%。被强杀的路径可能没有样本，未改排除规则和阈值。此为单 feature 样本。
-- 末轮 `cargo test-plan`、`cargo verify-changed`、`cargo quality`、平台默认及全 feature 测试、`cargo dependency-audit` 和 `cargo ub-check` 均退出 0。Miri 合计 152 项通过，不涵盖真实进程交互。macOS 生命周期单 feature 另连续三轮各 13 项通过，Windows MSVC 的 check 与 Clippy 通过。已检查文档链接、索引、工作树标识和差异空白。gpt-6.2-sol / medium 复核完整差异后无未决修复项。未发布，原生平台矩阵待验。
+- 末轮 `cargo test-plan`、`cargo verify-changed`、`cargo quality`、平台默认及全 feature 测试、`cargo dependency-audit` 和 `cargo ub-check` 均退出 0。Miri 合计 152 项通过，不涵盖真实进程交互。macOS 生命周期单 feature 另连续三轮各 13 项通过，Windows MSVC 的 check 与 Clippy 通过。已检查文档链接、索引、工作树标识和差异空白。gpt-6.2-sol / medium 复核完整差异后无未决修复项。该轮仅本地验证。
+- 分发复核补充范围。Cargo 普通库依赖不会一同构建依赖包的二进制目标。提供 Unix 独立监督程序的库入口，允许固定同一版本后直接构建自有名称的薄入口，避免复制监督代码。验收包括默认程序和独立入口共享同一实现、退出前诊断及控制通道拒绝路径。
+- [首轮三平台运行](https://github.com/Yuki-Nagori/yuki-kit/actions/runs/51993128884) 对应 `92ae23c`，Ubuntu 24.04、Windows 2025、macOS 26 的 yuki-platform 测试均成功。分发入口增量由 gpt-6.1-terra / medium 检查，补充诊断时序和共享输出约束。gpt-6.2-sol / medium 终审指出异常载荷的析构也可能 panic，已避免在终止组前运行该析构。macOS 的回调测试两项、生命周期测试 13 项和单 feature Clippy 通过。独立二进制薄入口在隔离工作区完成构建和运行。最终提交的常规与三平台检查以 [PR #23](https://github.com/Yuki-Nagori/yuki-kit/pull/23) 对应提交的 Actions 为准。
