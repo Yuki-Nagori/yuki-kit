@@ -17,5 +17,6 @@
 | 013 | [原生工具链探测、构建与 CI 优化](task/013-native-review.md) | done | [012](task/012-platform-module-split.md) |
 | 014 | [Windows `publish_without_replace` 长路径扩展前缀修复](task/014-windows-long-path-publish.md) | in_progress | [002](task/002-platform-contracts.md) |
 | 015 | [跨仓 CI 缓存 Action 增强与增量工具链支持](task/015-ci-cache-actions-and-tidy-scope.md) | done | [005](task/005-tool-provision.md), [008](task/008-cmakelang.md), [013](task/013-native-review.md) |
+| 016 | [依赖更新与 Rust 1.101.0](task/016-rust-101.md) | in_progress | 无 |
 
 新任务沿用[任务模板](task/_template.md)，按[验证与评审](standards/validation-and-review.md)记录证据。
