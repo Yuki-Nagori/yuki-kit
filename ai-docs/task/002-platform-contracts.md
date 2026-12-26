@@ -28,7 +28,6 @@
 
 | 仓库与本地提交前缀 | crash-reporting | sdk-discovery |
 | --- | --- | --- |
-| Panta `76314e6a` | panta-ffi 的 src/support.rs 安装处理器 | launcher 与 panta-ffi 的 build.rs 查询 Apple SDK 和 MSVC，panta-build 的 src/environment.rs 查询 MSVC |
 | Caret `42447bbf` | caret-ffi 的 src/lib.rs 安装处理器 | caret-build 的 src/environment.rs 查询 MSVC 和 Apple SDK |
 | Echo `82e712a2` | echo-app 的 src/main.rs 安装处理器 | 未见直接启用 |
 | Historia `24a8c356`、Aoidos SDK `f8b2112c` | 未见直接启用 | 未见直接启用 |

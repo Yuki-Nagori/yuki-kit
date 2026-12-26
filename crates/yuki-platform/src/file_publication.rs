@@ -457,7 +457,7 @@ mod tests {
         fs::create_dir_all(&dir)?;
         let source = dir.join(format!("{segment}.tmp"));
         let source2 = dir.join(format!("{segment}.tmp2"));
-        let target = dir.join(format!("{segment}.panta.import-recovery.json"));
+        let target = dir.join(format!("{segment}.state.import-recovery.json"));
         let staged_target = dir.join(format!("{segment}.staged.json"));
 
         assert!(source.as_os_str().encode_wide().count() > 260);

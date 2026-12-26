@@ -6,7 +6,7 @@
 
 ## 目标与范围
 
-Panta 在 Windows 上使用 `clang-cl` 编译数据库时，`shlex::split` 会破坏反斜杠路径。当前 Panta 在 `crates/panta-build/src/database.rs` 中临时维护了基于 `windows-sys` `CommandLineToArgvW` 的 `unsafe` 拆词以及 `exclude_include_root` 过滤逻辑，并在任务中登记了 `[待迁移到 yuki-kit]`。
+Windows 上的 `clang-cl` 编译数据库可能包含反斜杠路径，`shlex::split` 会破坏这类路径。需要在安全 Rust 中支持 Windows 参数拆分和头文件目录过滤。
 
 本任务在 `yuki-xtask::compile_database` 中提供符合 `unsafe_code = "forbid"` 约束的跨平台实现：
 
@@ -14,7 +14,7 @@ Panta 在 Windows 上使用 `clang-cl` 编译数据库时，`shlex::split` 会�
 - `exclude_include_root`：拒绝未展开的 `@response` 文件和 `-Xclang <include-prefix>` 转发参数，循环外仅规范化一次目标根路径，并保守保留不可解析路径。
 - 在 `crates/yuki-xtask/src/compile_database/tests.rs` 补跨平台单元测试（包含在非 Windows 宿主直接验证 Windows 拆词规则）。
 
-不在本任务修改消费方 `panta` 的 Git `rev`；待本任务合入并产生提交 SHA 后，再在 `panta` 升级锁定提交并删除本地副本。
+调用方可在锁定包含该接口的提交后删除本地副本。
 
 ## 实施与验收
 

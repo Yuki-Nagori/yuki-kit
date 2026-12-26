@@ -27,7 +27,7 @@
 | 审计 | `cargo dependency-audit` 首次受本机公告库锁权限限制，允许访问后四项通过，保留重复依赖、未使用许可等警告。末次本地安装命中检查 90 微秒，审计 1.62 秒。隔离工具测试覆盖冷安装、再次命中和失败传播。未改安装来源或缓存审计结果。 |
 | Clippy | 同一宿主、下载已缓存，五包分别调用 `cargo lint clippy --package <包> --check`，关闭增量。A 为五个独立 target 目录并发，B 为单目录顺序。冷目录墙钟 15.55 / 16.87 秒，进程墙钟和 1.12 / 0.28 分钟。仅清工作区包后暖测 4.42 / 7.47 秒、0.30 / 0.12 分钟。共享 CPU 有竞争，进程时间不等于 Actions 计费。保留原矩阵及独立 feature 命令。 |
 | 原生 | `cargo test --locked -p yuki-xtask --features cpp-tools,qt-tools --test ci_policy` 通过。另在临时消费仓以路径依赖只开启 cpp-tools 和 qt-tools，Homebrew LLVM 23.1.7、Qt 6.12.1、CMake 4.5.1、Ninja 构建含空格目录的 QML 模块。验证两个格式工具拒绝不合规且不写回、写回后通过。clang-tidy 无检查配置时失败，配置 clang-analyzer 后通过，all_qmllint 通过，CTest 一项通过且空过滤拒绝。 |
-| 限制 | 未推送或触发远端 Actions，未运行 Linux、Windows 宿主。三平台工作流与原有 feature 组合均保留。Panta 使用独立仓库的固定 revision，本次仅参考其工具调用。 |
+| 限制 | 未推送或触发远端 Actions，未运行 Linux、Windows 宿主。三平台工作流与原有 feature 组合均保留。本次仅核对工具调用。 |
 
 实施代理 gpt-6-luna / medium 分别处理最初的 SDK 过滤、审计日志、Miri 模式和原生工具命令。主代理将过滤迁到共享策略、集成并复验。两名 gpt-6.1-terra / medium 只读检查协议边界、工具链、路径策略、平台和文档。独立路径与原生目录重叠会优先跳过，已在接入文档明确两者分开配置。
 
@@ -37,7 +37,7 @@
 
 ## 可选 C++ 与 Qt 工具
 
-参考 Panta 的选测、格式检查、静态检查和 CTest 入口。在 `yuki-xtask` 新增默认关闭、可独立启用的 `cpp-tools` 和 `qt-tools`，提供按消费仓目录选测的 C++、CMake、QML 信号，以及显式工具路径的检查命令。验证空输入、失败传播、路径边界、配置及共享输入回退、单 feature 和真实工具。复用既有资产、缓存和测试图接口，不带入产品规则，不改 Panta。
+参考现有的选测、格式检查、静态检查和 CTest 入口。在 `yuki-xtask` 新增默认关闭、可独立启用的 `cpp-tools` 和 `qt-tools`，提供按消费仓目录选测的 C++、CMake、QML 信号，以及显式工具路径的检查命令。验证空输入、失败传播、路径边界、配置及共享输入回退、单 feature 和真实工具。复用既有资产、缓存和测试图接口，不带入产品规则。
 
 按语言拆分公开模块，分别由 `cpp_tools` 和 `qt_tools` 提供工具，选测归 `test_scope`，CTest 归 `native_build`。清除原聚合模块、导出和引用，重新验证下游按需启用与实际调用。
 
