@@ -1,4 +1,3 @@
-# Copyright 2026 Caret contributors. Licensed under Apache-2.0.
 name: Rust sccache snapshots
 description: 恢复有容量上限的本地 Rust 编译缓存，测试成功后报告统计并按事件保存
 inputs:

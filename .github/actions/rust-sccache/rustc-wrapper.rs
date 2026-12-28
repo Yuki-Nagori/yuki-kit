@@ -1,9 +1,5 @@
 //! 同一次 rustc 调用可能同时输出 rlib 和大型静态库。
 //! 为避免静态库挤出其他缓存对象，指定 crate 生成 staticlib 时直接调用 rustc。
-//
-// SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Caret contributors
-// 署名：Yuki Lu
 
 use std::ffi::OsString;
 
