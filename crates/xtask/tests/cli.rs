@@ -15,6 +15,11 @@ fn main() -> Result {
             return Ok(());
         }
         if args[0] == "miri" {
+            let platform = args.iter().any(|arg| arg == "yuki-platform");
+            assert_eq!(
+                env::var("MIRIFLAGS").ok().as_deref(),
+                platform.then_some("-Zmiri-disable-isolation")
+            );
             assert_eq!(
                 env::var("YUKI_MIRI_SMALL").ok(),
                 env::var("EXPECTED_SMALL").ok()
@@ -63,6 +68,11 @@ fn check_plans() -> Result {
                 "packages_l2=[]",
                 "miri=true",
             ],
+        ),
+        (
+            &[],
+            "crates/yuki-perf/src/lib.rs\n",
+            &["packages_l1=[\"yuki-perf\"]", "packages_l2=[]", "miri=true"],
         ),
         (
             &[],
@@ -131,7 +141,7 @@ fn check_plans() -> Result {
             &[
                 "full_scope=true",
                 "packages_l1=[]",
-                "packages_l2=[\"xtask\",\"yuki-agent-core\",\"yuki-agent-providers\",\"yuki-platform\",\"yuki-xtask\"]",
+                "packages_l2=[\"xtask\",\"yuki-agent-core\",\"yuki-agent-providers\",\"yuki-perf\",\"yuki-platform\",\"yuki-xtask\"]",
                 "miri=true",
             ],
         ),
@@ -204,6 +214,10 @@ fn check_dispatch() -> Result {
         &["provision", "--cache-info"],
         &["provision", "--cache-info", "--miri", "--quality"],
         &["ub-check", "--isolated", "--isolated"],
+        &["ub-check", "--packages="],
+        &["ub-check", "--packages=xtask"],
+        &["ub-check", "--packages=yuki-perf,unknown"],
+        &["ub-check", "--packages=yuki-perf", "--packages=yuki-xtask"],
     ] {
         assert!(!cli().args(args).output()?.status.success(), "{args:?}");
     }
@@ -246,24 +260,49 @@ fn check_dispatch() -> Result {
             "check --locked --benches -p xtask\n",
         )
     );
-    for quick in [false, true] {
+    let platform = "miri test --locked -p yuki-platform --features crash-reporting --lib --test crash_handler\n";
+    let all_libs = "miri test -p yuki-agent-core -p yuki-agent-providers -p yuki-perf -p yuki-xtask --lib --locked\n";
+    for (packages, libs, check_platform) in [
+        (None, all_libs, true),
+        (
+            Some("yuki-perf"),
+            "miri test -p yuki-perf --lib --locked\n",
+            false,
+        ),
+        (Some("yuki-platform"), "", true),
+        (
+            Some("xtask,yuki-platform,yuki-xtask"),
+            "miri test -p yuki-xtask --lib --locked\n",
+            true,
+        ),
+        (
+            Some("yuki-agent-core,yuki-agent-providers"),
+            "miri test -p yuki-agent-core -p yuki-agent-providers --lib --locked\n",
+            false,
+        ),
+        (
+            Some("xtask,yuki-agent-core,yuki-agent-providers,yuki-perf,yuki-platform,yuki-xtask"),
+            all_libs,
+            true,
+        ),
+    ] {
         fs::write(&trace, "")?;
         let mut cmd = cli();
         cmd.arg("ub-check")
+            .env("MIRIFLAGS", "ambient")
             .env("YUKI_MIRI_SMALL", "ambient")
             .env_remove("EXPECTED_SMALL");
-        if quick {
-            cmd.arg("--quick").env("EXPECTED_SMALL", "1");
+        if let Some(list) = packages {
+            cmd.arg("--quick")
+                .arg(format!("--packages={list}"))
+                .env("EXPECTED_SMALL", "1");
         }
         let output = cmd.output()?;
         assert!(output.status.success(), "{output:?}");
+        let extra = if check_platform { platform } else { "" };
         assert_eq!(
             fs::read_to_string(&trace)?,
-            concat!(
-                "miri setup\n",
-                "miri test -p yuki-agent-core -p yuki-agent-providers -p yuki-xtask --lib --locked\n",
-                "miri test --locked -p yuki-platform --features crash-reporting --lib --test crash_handler\n",
-            )
+            format!("miri setup\n{libs}{extra}")
         );
     }
     Ok(())

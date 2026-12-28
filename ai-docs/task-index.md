@@ -19,5 +19,6 @@
 | 015 | [跨仓 CI 缓存 Action 增强与增量工具链支持](task/015-ci-cache-actions-and-tidy-scope.md) | done | [005](task/005-tool-provision.md), [008](task/008-cmakelang.md), [013](task/013-native-review.md) |
 | 016 | [依赖更新与 Rust 1.101.0](task/016-rust-101.md) | done | 无 |
 | 017 | [进程生命周期与有界输出](task/017-process-lifecycle.md) | done | [016](task/016-rust-101.md) |
+| 018 | [通用性能测量库](task/018-yuki-perf.md) | done | 无 |
 
 新任务沿用[任务模板](task/_template.md)，按[验证与评审](standards/validation-and-review.md)记录证据。

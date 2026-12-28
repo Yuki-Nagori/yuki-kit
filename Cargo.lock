@@ -708,6 +708,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuki-perf"
+version = "0.1.0"
+
+[[package]]
 name = "yuki-platform"
 version = "0.1.0"
 dependencies = [
