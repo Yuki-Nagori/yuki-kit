@@ -46,3 +46,9 @@
 
 - 同环境复跑 `cargo test-plan`、`cargo verify-changed`、`cargo quality`、`cargo dependency-audit`、完整 `cargo ub-check` 均退出 0。`cargo ub-check --quick --packages=…` 实测三组计划，性能库 8 项，Agent 与协议库 59 项，平台及工具库含崩溃集成测试 93 项，均通过。仅改 CLI 的计划输出 `miri=false`。
 - 分领域复核通过，按建议补充平台专属 MIRIFLAGS 断言。独立终审再次检查全部差异、拒绝路径、选测和平台隔离，无新增发现。子代理模型和推理强度未知。缓存脚本、CLI 及文档已同步，删除重复的 Miri 目标清单，无兼容例外。
+
+## 注释复核
+
+按用户要求，迁移仓库、版本和改动经过集中在本任务。整理性能库、示例和缓存 Action 的注释，保留原有版权与署名，明确守卫生命周期、批次统计口径及测量边界。只调整说明文字，核对非注释内容、文档测试、格式与链接。
+
+复核确认可执行内容不变，独立终审无新增发现。严格 rustdoc 构建发现 `bench` 同名歧义，已用函数链接消歧。相同环境下增量验证、性能库单测与文档测试、`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked -p yuki-perf`、格式、缓存脚本和 actionlint 均通过。

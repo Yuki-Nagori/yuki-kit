@@ -1,5 +1,6 @@
-// 从 Jack-Lab-at-EIT/yuki-kit 的 test-perf 迁入，示例改用 yuki_perf。
-//! 作用域墙钟计时和小批量性能测试。每个阶段持有独立计时器，工作线程可在退出后合并快照。
+//! 用 [`Timer`] 累计各阶段耗时，用 [`bench()`] 测量短操作，用 [`compare()`] 对照两种实现。
+//!
+//! 每个线程独立计时，结束后用 [`Stats::merge`] 合并快照。
 //!
 //! ```
 //! use yuki_perf::Timer;
@@ -15,12 +16,12 @@ use std::hint::black_box;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-/// 已结束的作用域统计。计数和总时间分别饱和，嵌套、并行作用域分别累计。
+/// 已结束的作用域和批次的累计统计。调用数和总耗时各自达到上限后停止增长。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     /// 已记录的调用数。
     pub calls: u64,
-    /// 各次墙钟耗时之和，可能超过实际运行时间。
+    /// 各次耗时之和。嵌套或并行区间会重复计时，总和可能超过实际运行时间。
     pub total: Duration,
 }
 
@@ -32,7 +33,7 @@ impl Stats {
         self.total = self.total.saturating_add(other.total);
     }
 
-    /// 每次调用的平均纳秒数，无样本时返回 None。
+    /// 每次调用的平均纳秒数，无样本时返回 `None`。
     pub fn mean_ns(self) -> Option<f64> {
         if self.calls == 0 {
             None
@@ -70,7 +71,8 @@ impl Timer {
         }
     }
 
-    /// 从现在计时至守卫析构，包含子作用域。用具名绑定保留守卫。
+    /// 计时至守卫析构，包含子作用域的耗时。
+    /// 用 `let _guard = timer.scope();` 保留守卫，绑定为 `_` 会立即结束计时。
     #[inline]
     pub fn scope(&self) -> Scope<'_> {
         Scope {
@@ -79,7 +81,8 @@ impl Timer {
         }
     }
 
-    /// 只在整批前后读钟，按操作次数累计，包含输出析构成本。关闭后仍执行所有操作。
+    /// 执行 `iterations` 次操作，整批结束后一次性记录调用数和耗时，包含输出析构。
+    /// 关闭计时后仍执行所有操作。
     /// 闭包 panic 时不提交未完成的批次，已结束的内部作用域不受影响。
     #[inline]
     pub fn batch<T>(&self, iterations: NonZeroUsize, mut op: impl FnMut() -> T) {
@@ -125,7 +128,7 @@ impl Drop for Scope<'_> {
     }
 }
 
-/// 21 个批次的单次平均墙钟耗时分布，单位为纳秒。
+/// 每批总耗时除以操作次数后，对 21 个批均值计算分位数，单位为纳秒。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
     /// 批均值升序排列后的第 11 项。
@@ -134,8 +137,9 @@ pub struct Report {
     pub p95_ns: f64,
 }
 
-/// 预热一批，再测 21 批，每批执行 iterations 次。输出经过 black_box，
-/// 包含结果析构成本。调用方应在闭包内对输入使用 black_box，并在计时前验证结果。
+/// 预热一批，再测 21 批，每批执行 `iterations` 次。
+/// 输出传给 [`std::hint::black_box`]，析构耗时计入批次。调用方负责在测量前
+/// 验证结果，并在闭包内对输入使用 `black_box`。
 pub fn bench<T>(iterations: NonZeroUsize, mut op: impl FnMut() -> T) -> Report {
     run(iterations, &mut op);
     summarize(
@@ -144,7 +148,7 @@ pub fn bench<T>(iterations: NonZeroUsize, mut op: impl FnMut() -> T) -> Report {
     )
 }
 
-/// 对两种实现分别预热一批，再逐轮交替先后顺序。返回值与参数顺序一致。
+/// 先预热 A、B，首轮先测 B 再测 A，之后逐轮交换顺序。始终按 A、B 返回报告。
 /// 每个实现都执行 22 批。两者须使用等价输入，调用方负责验证结果。
 pub fn compare<A, B>(
     iterations: NonZeroUsize,

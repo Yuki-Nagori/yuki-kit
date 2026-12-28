@@ -1,5 +1,5 @@
-// 迁自 Jack-Lab-at-EIT/yuki-kit@d83244c289e7 的 test-perf（Apache-2.0），修改导入以使用 yuki_perf。
-//! 四线程空操作的吞吐成本。计入线程启动、回收与统计合并，按所有线程的总操作数分摊。
+//! 比较四个线程逐次加锁、各自计时和整批计时的开销。
+//! 每次操作的分摊耗时包含线程启动、回收和统计合并。
 //! 不设同步屏障，实际重叠程度取决于调度。结果不能用于推断单次操作的延迟。
 use std::{hint::black_box, num::NonZeroUsize, sync::Mutex, thread, time::Instant};
 use yuki_perf::{Stats, Timer};
@@ -70,7 +70,7 @@ fn main() -> Result<(), std::num::TryFromIntError> {
     for mode in modes {
         run(mode, n);
     }
-    // 每条路径在第一、第二、第三位各执行五次。
+    // 轮换执行顺序，让三种方式各有五次排在首位，减少顺序偏差。
     for (round, row) in samples.iter_mut().enumerate() {
         for offset in 0..modes.len() {
             let index = (round + offset) % modes.len();

@@ -1,10 +1,9 @@
-//! CI 专用。仅为 KIT_SKIP_STATICLIB 指定的 crate 绕过静态库缓存。
+//! 同一次 rustc 调用可能同时输出 rlib 和大型静态库。
+//! 为避免静态库挤出其他缓存对象，指定 crate 生成 staticlib 时直接调用 rustc。
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Caret contributors
 // 署名：Yuki Lu
-// 改自 Caret 的 .github/actions/caret-sccache/rustc-wrapper.rs（39667b97655a）。
-// 将包名和 sccache 路径改为环境配置，支持逗号分隔的输出类型。
 
 use std::ffi::OsString;
 

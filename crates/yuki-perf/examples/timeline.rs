@@ -1,6 +1,5 @@
-// 迁自 Jack-Lab-at-EIT/yuki-kit@d83244c289e7 的 test-perf（Apache-2.0），改用标准库排序和编码，接入 yuki_perf。
 //! 比较完整排序和局部分区后排序，两者均输出最小的 32 个值。
-//! 时间线只用于定位，最终对照不记录事件。
+//! 先用时间线查看各阶段耗时，再关闭事件记录，分别测量选择阶段与完整流程。
 use std::{
     hint::black_box,
     num::NonZeroUsize,

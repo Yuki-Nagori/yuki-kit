@@ -1,5 +1,5 @@
-// 迁自 Jack-Lab-at-EIT/yuki-kit@d83244c289e7 的 test-perf（Apache-2.0），修改导入以使用 yuki_perf。
-//! 空操作、读钟、记录与批量计时的分项对照。
+//! 以空操作为基准，比较读钟、本地计时、加锁记录和批量计时的开销。
+//! 批量结果按组内操作数折算，所有行均以纳秒每次为单位。
 use std::{
     collections::BTreeMap,
     hint::black_box,
