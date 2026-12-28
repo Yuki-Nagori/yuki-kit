@@ -1,7 +1,7 @@
 # 分层与依赖
 
 - 基础 crate 承接平台或其他可独立维护的原语，优先使用标准库。产品仓可以依赖 kit，kit 禁止依赖任何具体产品。这一约束覆盖普通、构建、开发、可选、目标特定依赖，并按 Cargo 真实包名核对。仓库分层检查和测试核对路径依赖是否指向工作区成员，审计配置检查外部 Git 和注册表来源。评审新增注册表依赖时，需核实其职责是否包含具体产品逻辑。
-- `yuki-agent-core` 和 `yuki-platform` 同属第一层，互不依赖。平台库按 feature 引入系统绑定。
+- `yuki-agent-core`、[yuki-perf](../architecture/yuki-perf.md) 和 `yuki-platform` 同属第一层，互不依赖。平台库按 feature 引入系统绑定。
 - 第二层协议库 [`yuki-agent-providers`](../architecture/agent-providers.md) 启用任一协议时在工作区内只依赖 `yuki-agent-core`。协议校验使用 `serde_json` 与 `serde`，仅 DeepSeek 开启 derive，沿用工作区版本并按 Apache-2.0 许可使用。内核只依赖标准库，传输与凭据由宿主负责。
 - 第二层工程工具 `yuki-xtask` 可依赖 `yuki-platform`。第三层仓库 CLI `xtask` 只依赖 `yuki-xtask`。工具只进入开发、检查与构建入口，运行时库的依赖图保持在库层。
 - 新 crate 须有明确的独立消费者、维护周期或编译隔离需求。先在现有模块确立可验证的接口，再提交新增包和依赖边的设计。依赖变更说明用途、引入的 feature、目标范围与许可兼容依据。

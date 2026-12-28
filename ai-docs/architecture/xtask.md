@@ -13,7 +13,7 @@
 | [`cargo ci-test`](../../crates/xtask/src/ci_test.rs) | 默认全量测试。指定 `--base <ref>` 按包及其消费者选测，仅 SDK 输入跳过，空差异或无法分类时全量执行。[CI 策略](../standards/ci.md) |
 | `cargo quality` | 检查完整工作区，额外运行 `yuki-platform`、`yuki-xtask`、`xtask` 的全 feature 测试并构建 hooks。 |
 | `cargo provision [--quality] [--coverage] [--miri]` | 分别准备 cargo-deny、覆盖率工具和隔离 nightly。可以组合，空选择不做操作。单项追加 `--cache-info` 只输出 key 和仓库相对路径 path。 |
-| `cargo ub-check [--quick] [--isolated]` | 使用固定 nightly 运行 Miri，覆盖 Agent、工具和平台库。[测试范围](../standards/testing.md#ci-与动态检查) |
+| `cargo ub-check [--quick] [--isolated] [--packages=<包名,...>]` | 固定 nightly 运行 Miri，默认全量。可传入含消费者的 CI 包并集，平台库单独运行。[测试范围](../standards/testing.md#ci-与动态检查) |
 | `cargo coverage`、`cargo dependency-audit` | 分别选择覆盖率报告基线和本仓库的 [deny.toml](../../deny.toml)。 |
 
 CLI 的 `LAYERING_POLICY` 登记[工作区成员](README.md)及允许的依赖边。新增成员时同步[分层规范](../standards/layering.md)与 CLI。命令参数错误和检查失败都以非零状态退出，顺序执行的检查在失败处停止。

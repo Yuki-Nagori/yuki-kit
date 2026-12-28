@@ -1,6 +1,6 @@
 # 共享库接入与版本策略
 
-在消费工作区的 `workspace.dependencies` 中通过 `https://github.com/Yuki-Nagori/yuki-kit`、完整 `rev` 和匹配的 `version` 引用所需的 [yuki-agent-core](yuki-agent-core.md)、[yuki-platform](yuki-platform.md)、[yuki-agent-providers](agent-providers.md) 和 [yuki-xtask](yuki-xtask.md)。成员使用 `workspace = true` 并选择所需 feature。常规构建无需相邻的工作树。
+在消费工作区的 `workspace.dependencies` 中通过 `https://github.com/Yuki-Nagori/yuki-kit`、完整 `rev` 和匹配的 `version` 引用所需的 [yuki-agent-core](yuki-agent-core.md)、[yuki-perf](yuki-perf.md)、[yuki-platform](yuki-platform.md)、[yuki-agent-providers](agent-providers.md) 和 [yuki-xtask](yuki-xtask.md)。成员使用 `workspace = true` 并选择所需 feature。常规构建无需相邻的工作树。
 
 共享库维护通用算法、接口契约与回归测试。宿主管理领域数据、调用授权、取消与资源回收，验证实际调用链和平台行为。工程工具的制品布局、裁剪规则和构建集成由调用方决定。
 

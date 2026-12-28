@@ -1,9 +1,10 @@
 # 架构总览
 
-工作区提供四个可独立使用的 Rust 库和一个仓库 CLI。下图只表示工作区内的依赖，箭头指向被依赖方。
+工作区提供五个可独立使用的 Rust 库和一个仓库 CLI。下图只表示工作区内的依赖，箭头指向被依赖方。
 
 ```mermaid
 flowchart LR
+    B["yuki-perf"]
     R["yuki-agent-providers"] -. 启用任一协议 .-> A["yuki-agent-core"]
     T["xtask"] --> X["yuki-xtask"] --> P["yuki-platform"]
 ```
@@ -12,6 +13,7 @@ flowchart LR
 | --- | --- | --- |
 | [`yuki-agent-core`](yuki-agent-core.md) | 离线对话、工具串行调度与预算 | 无 |
 | [`yuki-agent-providers`](agent-providers.md) | OpenAI 与 DeepSeek 协议编解码 | 启用任一协议时依赖 `yuki-agent-core` |
+| [`yuki-perf`](yuki-perf.md) | 作用域计时、批量测量和双路径比较 | 无 |
 | [`yuki-platform`](yuki-platform.md) | 宿主、文件、进程、执行器和计算配额 | 无 |
 | [`yuki-xtask`](yuki-xtask.md) | Cargo 元数据、依赖分层、选测、诊断和工具供给 | `yuki-platform` |
 | [`xtask`](xtask.md) | 本仓库检查策略、命令行与 Git hooks | `yuki-xtask` |

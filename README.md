@@ -6,6 +6,7 @@
 | --- | --- |
 | [`yuki-agent-core`](ai-docs/architecture/yuki-agent-core.md) | 离线对话、工具串行调度与预算 |
 | [`yuki-agent-providers`](ai-docs/architecture/agent-providers.md) | OpenAI 与 DeepSeek 协议编解码 |
+| [`yuki-perf`](ai-docs/architecture/yuki-perf.md) | 作用域计时、批量测量和双路径比较 |
 | [`yuki-platform`](ai-docs/architecture/yuki-platform.md) | 宿主、文件、进程及可选系统能力 |
 | [`yuki-xtask`](ai-docs/architecture/yuki-xtask.md) | Cargo 元数据、依赖分层、增量验证和开发工具 |
 | [`xtask`](ai-docs/architecture/xtask.md) | 本仓库质量检查和 Git hooks 入口 |
@@ -21,12 +22,13 @@ cargo quality
 
 [协作指南](AGENTS.md) · [架构](ai-docs/architecture/README.md) · [性能基准](ai-docs/benchmark/README.md) · [任务进度](ai-docs/task-index.md)
 
-四个 Rust 库可独立选用。[GoogleTest + GoogleMock SDK](tools/sdk/releases/googletest-1.18.0.md) 独立打包，使用 C++ 测试框架无需安装 Rust。
+五个 Rust 库可独立选用。[GoogleTest + GoogleMock SDK](tools/sdk/releases/googletest-1.18.0.md) 独立打包，使用 C++ 测试框架无需安装 Rust。
 
 ## 先选 crate
 
 | 需求 | 依赖 | 默认能力 |
 |---|---|---|
+| 阶段耗时、批次中位数与 P95 | `yuki-perf` | `Timer`、`bench`、`compare`，零依赖，无 feature |
 | 离线会话、取消、超时、工具回执、历史压缩 | `yuki-agent-core` | `Turn`、`Conversation`，零依赖，无 feature |
 | OpenAI 或 DeepSeek 协议编解码 | `yuki-agent-providers` | 默认启用两个协议。HTTP、密钥和工具授权由宿主负责 |
 | 文件、进程、宿主信息、预算与分块 | `yuki-platform` | 零默认依赖，含 `process::run_with_timeout`、`staging::Staging::create`、`budget::ComputeBudget`、`chunked::visit_checked` |

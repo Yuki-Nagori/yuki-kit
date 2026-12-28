@@ -1,0 +1,148 @@
+name: Rust sccache snapshots
+description: 恢复有容量上限的本地 Rust 编译缓存，测试成功后报告统计并按事件保存
+inputs:
+  mode:
+    description: restore 启用缓存，stats 只输出统计，save 输出统计并按策略保存
+    default: restore
+  pool:
+    description: 同一池中的负载可相互回退
+    default: workspace
+  size:
+    description: 本地对象容量上限，使用正整数和 M 后缀
+    default: 128M
+  skip-staticlib:
+    description: 指定一个生成静态库时直接调用 rustc 的 crate 名
+    default: ""
+  measurement:
+    description: 同一轮运行的冷热作业共享精确键，禁用前缀回退
+    default: "false"
+  selection:
+    description: 区分编译负载的包名或包列表
+    default: workspace
+  profile:
+    description: debug 或 release
+    default: debug
+  key:
+    description: save 时传入 restore 的 key
+    default: ""
+  cache-hit:
+    description: save 时传入 restore 的 cache-hit
+    default: ""
+outputs:
+  key:
+    description: 快照主键
+    value: ${{ steps.setup.outputs.key }}
+  cache-hit:
+    description: 是否精确命中
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        PROFILE: ${{ inputs.profile }}
+        SELECTION: ${{ inputs.selection }}
+        TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml') }}
+        KEY: ${{ inputs.key }}
+        HIT: ${{ inputs.cache-hit }}
+        POOL: ${{ inputs.pool }}
+        SIZE: ${{ inputs.size }}
+        SKIP: ${{ inputs.skip-staticlib }}
+        MEASUREMENT: ${{ inputs.measurement }}
+      run: bash "$GITHUB_ACTION_PATH/configure.sh"
+
+    - id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/kit-sccache
+        key: ${{ steps.setup.outputs.key }}
+        restore-keys: ${{ steps.setup.outputs.fallback }}
+
+    - name: Verify and enable sccache
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        VERSION: ${{ steps.setup.outputs.version }}
+        SIZE: ${{ inputs.size }}
+        SKIP: ${{ inputs.skip-staticlib }}
+        SNAPSHOT_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        binary=sccache
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            target=x86_64-unknown-linux-musl
+            sha=14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb ;;
+          macOS-ARM64)
+            target=aarch64-apple-darwin
+            sha=7fb58b9f629842d2922912ba81ef27b06c41f32e2b5b44db389b4a98da55753b ;;
+          Windows-X64)
+            target=x86_64-pc-windows-msvc
+            sha=46af930d69ee37e5a2153813d726b77597517c77a01d0744c56e2d19a4e7bc9d
+            binary=sccache.exe ;;
+          *) echo "::error::Unsupported sccache host $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        root="$RUNNER_TEMP"
+        if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -am "$root")"; fi
+        mkdir -p "$root/kit-sccache"
+        cd "$root/kit-sccache"
+        package="sccache-$VERSION-$target"
+        if [[ "$SNAPSHOT_HIT" == true ]]; then
+          restored=exact
+        elif [[ -f "$package.tar.gz" ]]; then
+          restored=fallback
+        else
+          restored=cold
+        fi
+        if [[ ! -f "$package.tar.gz" ]]; then
+          curl -fsSL --retry 3 --max-time 90 --retry-max-time 180 \
+            "https://github.com/mozilla/sccache/releases/download/$VERSION/$package.tar.gz" -o "$package.tar.gz"
+        fi
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          echo "$sha  $package.tar.gz" | shasum -a 256 -c -
+        else
+          echo "$sha  $package.tar.gz" | sha256sum -c -
+        fi
+        tar -xzf "$package.tar.gz" -C .. "$package/$binary"
+        "$root/$package/$binary" --version
+        wrapper="$root/$package/$binary"
+        if [[ -n "$SKIP" ]]; then
+          wrapper="$root/kit-rustc-wrapper"
+          if [[ "$RUNNER_OS" == Windows ]]; then wrapper+=".exe"; fi
+          rustc --edition=2024 "$GITHUB_ACTION_PATH/rustc-wrapper.rs" -o "$wrapper"
+        fi
+        {
+          echo "KIT_SCCACHE=$root/$package/$binary"
+          echo "KIT_SKIP_STATICLIB=$SKIP"
+          echo "RUSTC_WRAPPER=$wrapper"
+          echo "CARGO_INCREMENTAL=0"
+          echo "SCCACHE_DIR=$root/kit-sccache/objects"
+          echo "SCCACHE_CACHE_SIZE=$SIZE"
+          echo "SCCACHE_IDLE_TIMEOUT=0"
+        } >> "$GITHUB_ENV"
+        echo "Rust cache snapshot: $restored ($SIZE budget)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - id: finish
+      if: inputs.mode == 'save' || inputs.mode == 'stats'
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo '```text'
+          "$KIT_SCCACHE" --show-stats
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+        "$KIT_SCCACHE" --stop-server > /dev/null
+        if [[ -d "$SCCACHE_DIR" && -n "$(find "$SCCACHE_DIR" -type f ! -name CACHEDIR.TAG -print -quit)" ]]; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - if: steps.setup.outputs.publish == 'true' && steps.finish.outputs.ready == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/kit-sccache
+        key: ${{ inputs.key }}

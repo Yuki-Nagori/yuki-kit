@@ -35,6 +35,12 @@ const LAYERING_POLICY: LayeringPolicy = LayeringPolicy {
             zero_required_dependencies: false,
         },
         LayerSpec {
+            package: "yuki-perf",
+            rank: 1,
+            allowed: &[],
+            zero_required_dependencies: true,
+        },
+        LayerSpec {
             package: "yuki-platform",
             rank: 1,
             allowed: &[],
@@ -64,14 +70,10 @@ const CI_POLICY: test_scope::CiPolicy<'static> = test_scope::CiPolicy {
     miri_packages: &[
         "yuki-agent-core",
         "yuki-agent-providers",
+        "yuki-perf",
         "yuki-xtask",
         "yuki-platform",
     ],
-};
-
-const MIRI_SPEC: MiriSpec<'static> = MiriSpec {
-    lib_packages: &["yuki-agent-core", "yuki-agent-providers", "yuki-xtask"],
-    bin_targets: &[],
 };
 
 fn main() -> ExitCode {
@@ -126,8 +128,12 @@ fn dispatch() -> Result {
         Some("ub-check") => {
             let mut mode = MiriMode::Full;
             let mut home = MiriHome::Shared;
+            let mut packages = None;
             for flag in &args[1..] {
                 match flag.as_str() {
+                    value if packages.is_none() && value.starts_with("--packages=") => {
+                        packages = value.strip_prefix("--packages=");
+                    }
                     "--quick" if mode == MiriMode::Full => mode = MiriMode::Quick,
                     "--isolated" if home == MiriHome::Shared => home = MiriHome::Isolated,
                     _ => {
@@ -135,7 +141,7 @@ fn dispatch() -> Result {
                     }
                 }
             }
-            run_miri(&project, mode, home)
+            run_miri(&project, mode, home, packages)
         }
         Some("coverage") => {
             reject_extra_args("coverage", &args[1..])?;
@@ -308,8 +314,37 @@ fn run_test_plan(project: &Project, args: &[String]) -> Result {
     Ok(())
 }
 
-fn run_miri(project: &Project, mode: MiriMode, home: MiriHome) -> Result {
-    home.run(project, mode, &MIRI_SPEC)?;
+fn run_miri(project: &Project, mode: MiriMode, home: MiriHome, packages: Option<&str>) -> Result {
+    // CI 计划已包含消费者。允许混入 CLI，但不能把空交集当作检查成功。
+    let targets = CI_POLICY.miri_packages;
+    if let Some(list) = packages {
+        for name in list.split(',') {
+            if name != XTASK_PACKAGE && !targets.contains(&name) {
+                return Err(format!("未知 Miri 包：{name}").into());
+            }
+        }
+    }
+    let selected = |name: &str| packages.is_none_or(|list| list.split(',').any(|p| p == name));
+    let libs: Vec<_> = targets
+        .iter()
+        .copied()
+        .filter(|&name| name != "yuki-platform" && selected(name))
+        .collect();
+    let platform = selected("yuki-platform");
+    if libs.is_empty() && !platform {
+        return Err("计划中没有 Miri 目标".into());
+    }
+    home.run(
+        project,
+        mode,
+        &MiriSpec {
+            lib_packages: &libs,
+            bin_targets: &[],
+        },
+    )?;
+    if !platform {
+        return Ok(());
+    }
     let mut command = home.command(project, mode);
     command.env("MIRIFLAGS", "-Zmiri-disable-isolation").args([
         "test",
@@ -332,7 +367,7 @@ fn usage() -> &'static str {
      - cargo quality\n\
      - cargo provision [--cache-info] [--quality] [--coverage] [--miri]\n\
      - cargo run --locked -p xtask --features llvm,qt,uv,native -- provision [--llvm] [--qt] [--uv] [--native]\n\
-     - cargo ub-check [--quick] [--isolated]\n\
+     - cargo ub-check [--quick] [--isolated] [--packages=<包名,...>]\n\
      - cargo coverage\n\
      - cargo dependency-audit\n\
      - cargo test-plan [--base <ref> | --ci [--force-full | --base <ref>]]\n\

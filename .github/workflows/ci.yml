@@ -1,4 +1,4 @@
-# PR 与主分支推送门禁：格式、分层依赖检查、Clippy、Git hooks、依赖审计、Linux 测试与 Miri。
+# PR 门禁与每周诊断：格式、分层依赖检查、Clippy、Git hooks、依赖审计、Linux 测试与 Miri。
 # 文档、根目录 LICENSE 与独立 SDK 路径不触发 Rust 检查。
 name: CI
 
@@ -9,13 +9,6 @@ on:
         description: 每周诊断在三个宿主上运行完整质量检查
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-      - "tools/sdk/**"
-      - ".github/workflows/sdk-googletest.yml"
   pull_request:
     paths-ignore:
       - "**/*.md"
@@ -117,6 +110,9 @@ jobs:
       - run: cargo format --check
       - run: cargo lint layering --check
       - run: cargo hooks check
+      - name: 验证 Rust 缓存策略与静态库选择
+        if: runner.os == 'Linux'
+        run: bash .github/actions/rust-sccache/test.sh
       - if: runner.os == 'Linux'
         run: cargo dependency-audit
       - if: github.ref == 'refs/heads/main'
@@ -171,6 +167,10 @@ jobs:
         uses: ./.github/actions/rust-deps-cache
         with:
           profile: ci-test
+      - id: sccache
+        uses: ./.github/actions/rust-sccache
+        with:
+          selection: ${{ matrix.package }}
       - run: cargo test-rust "${{ matrix.package }}"
       - name: 单独验证可选功能及宿主组合
         if: matrix.package == 'yuki-agent-providers' || matrix.package == 'yuki-platform' || matrix.package == 'yuki-xtask'
@@ -178,6 +178,11 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: bash .cargo/check-features.sh "$PACKAGE"
+      - uses: ./.github/actions/rust-sccache
+        with:
+          mode: save
+          key: ${{ steps.sccache.outputs.key }}
+          cache-hit: ${{ steps.sccache.outputs.cache-hit }}
       - if: github.ref == 'refs/heads/main' && matrix.package == 'yuki-xtask'
         uses: ./.github/actions/rust-deps-cache
         with:
@@ -224,7 +229,9 @@ jobs:
           mode: save
           cache-hit: ${{ steps.restore.outputs.cache-hit }}
       - name: Miri
-        run: cargo ub-check --isolated ${{ github.event_name == 'pull_request' && !inputs.full-quality && '--quick' || '' }}
+        env:
+          PACKAGES: ${{ join(fromJSON(needs.scope.outputs.packages), ',') }}
+        run: cargo ub-check --isolated --packages="$PACKAGES" ${{ github.event_name == 'pull_request' && !inputs.full-quality && '--quick' || '' }}
 
   credentials:
     needs: scope
